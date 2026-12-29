@@ -1,3 +1,5 @@
+[![BloodPkg](https://bloodpkg.org/badge/jastfan/blood-antibrowser.svg)](https://bloodpkg.org/pkg/jastfan/blood-antibrowser/)
+
 <p align="center">
   <img src="assets/logo.svg" alt="Blood-AntiBrowser" width="780" />
 </p>
