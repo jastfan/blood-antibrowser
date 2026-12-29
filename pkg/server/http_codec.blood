@@ -135,14 +135,14 @@ pub fn send_http(fd: std.os.Fd, status: u64, content_type: str, body: str) needs
     hdr.push_str(content_type)
     hdr.push_str("\r\nContent-Length: ")
     hdr.push_u64(body.len())
-    hdr.push_str("\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Methods: GET, POST, PATCH, PUT, DELETE, OPTIONS\r\nAccess-Control-Allow-Headers: *\r\nX-Powered-By: bloodskin/0.1.0\r\nConnection: close\r\n\r\n")
+    hdr.push_str("\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Methods: GET, POST, PATCH, PUT, DELETE, OPTIONS\r\nAccess-Control-Allow-Headers: *\r\nX-Powered-By: blood-antibrowser/0.1.0\r\nConnection: close\r\n\r\n")
     hdr.push_str(body)
     std.sys.Net.send(fd, hdr.view_of())?
 }
 
 pub fn reply(fd: std.os.Fd, status: u64, content_type: str, body: str) needs { std.sys.Net, std.sys.Stdio } {
     send_http(fd, status, content_type, body) catch {
-        std.sys.IoError { .. } => std.sys.Stdio.eprintln("bloodskin: client write failed (status=$status)")
+        std.sys.IoError { .. } => std.sys.Stdio.eprintln("blood-antibrowser: client write failed (status=$status)")
     }
 }
 

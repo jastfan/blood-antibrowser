@@ -1,6 +1,6 @@
 namespace server
 
-/// Mutable server runtime state for the BloodSkin control plane.
+/// Mutable server runtime state for the Blood-AntiBrowser control plane.
 pub struct State {
     pub vault: core.Vault
     pub vault_path: str
@@ -30,7 +30,7 @@ pub fn new_state(
 priv fn persist_state(st: State) -> bool needs { std.sys.Fs, std.sys.Stdio } {
     store.save_vault(st.vault_path, st.vault) catch {
         std.sys.IoError { .. } => {
-            std.sys.Stdio.eprintln("bloodskin: failed to save vault to ${st.vault_path}")
+            std.sys.Stdio.eprintln("blood-antibrowser: failed to save vault to ${st.vault_path}")
             return false
         }
     }
@@ -55,7 +55,7 @@ priv fn profile_totp_codes(p: core.Profile, now_s: i64) -> Vec<core.TotpCode> ne
     for acct in p.totp {
         match core.compute_account_totp(acct, now_s) {
             .Ok(tc) => codes.push(tc)
-            .Err(err_m) => std.sys.Stdio.eprintln("bloodskin: skipped TOTP '${acct.label}' on '${p.id}': $err_m")
+            .Err(err_m) => std.sys.Stdio.eprintln("blood-antibrowser: skipped TOTP '${acct.label}' on '${p.id}': $err_m")
         }
     }
     codes
@@ -70,7 +70,7 @@ pub fn handle_api(fd: std.os.Fd, mut st: State, req: HttpRequest, port: u16) nee
     }
     if (p == "/api/health" && req.method == "GET") {
         let stats = core.compute_stats(st.vault)
-        let body = "{\"ok\":true,\"name\":\"bloodskin\",\"version\":\"0.1.0\",\"profiles\":${stats.profiles},\"proxies\":${stats.proxies},\"running\":${stats.running},\"host\":\"127.0.0.1:$port\"}"
+        let body = "{\"ok\":true,\"name\":\"blood-antibrowser\",\"version\":\"0.1.0\",\"profiles\":${stats.profiles},\"proxies\":${stats.proxies},\"running\":${stats.running},\"host\":\"127.0.0.1:$port\"}"
         reply_json(fd, 200u64, body)
         return
     }
@@ -264,7 +264,7 @@ pub fn handle_api(fd: std.os.Fd, mut st: State, req: HttpRequest, port: u16) nee
             }
             totps.push(core.TotpAccount {
                 label: name.clone(),
-                issuer: "BloodSkin",
+                issuer: "Blood-AntiBrowser",
                 secret_b32: core.upper_ascii(secret.trim()),
                 digits: 6u64,
                 period: 30u64,

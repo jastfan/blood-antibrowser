@@ -1,6 +1,6 @@
 # Architecture
 
-BloodSkin uses Blood `0.0.25`'s package capability isolation so pure domain logic is separated from filesystem, networking, DNS, clock, and process spawning.
+Blood-AntiBrowser uses Blood `0.0.25`'s package capability isolation so pure domain logic is separated from filesystem, networking, DNS, clock, and process spawning.
 
 ## Workspace Packages
 
@@ -10,7 +10,7 @@ BloodSkin uses Blood `0.0.25`'s package capability isolation so pure domain logi
 | `pkg/store` | `[.Fs]` | Pretty JSON `vault.json` load/save, isolated profile directory creation (`profile-meta.json`), cookie import/export (Netscape TSV + JSON), cross-profile cookie copy, `MemFs` unit tests |
 | `pkg/runtime` | `[.Fs, .Net, .Clock, .Process, .Stdio]` | Browser kernel detection (`blood-browser`, Chrome, Edge), pure `build_launch_plan`, DNS + TCP proxy probe with RTT ms, CDP `/json/version` probe, detached `spawn_io` launch & `Process.kill` stop |
 | `pkg/server` | `[.Fs, .Net, .Clock, .Process, .Stdio]` | HTTP/1.1 parser & codec, localhost-only `127.0.0.1` REST API (25+ endpoints), offline obsidian Web Console UI (`/__ui`), 23-tool quiet stdio MCP server |
-| `apps/bloodskin` | `[.Fs, .Net, .Clock, .Env, .Stdio, .Random, .Process]` | Single native CLI binary seeding `std.crypto.SipKey.random()` at startup |
+| `apps/blood-antibrowser` | `[.Fs, .Net, .Clock, .Env, .Stdio, .Random, .Process]` | Single native CLI binary seeding `std.crypto.SipKey.random()` at startup |
 
 ## Security Boundaries
 

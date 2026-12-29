@@ -49,17 +49,17 @@ jobs:
       - name: Build & size check (Linux)
         if: runner.os == 'Linux'
         run: |
-          blood build bloodskin.main -o bloodskin
-          bytes=$(wc -c < bloodskin)
-          echo "bloodskin binary: ${bytes} bytes"
+          blood build antibrowser.main -o blood-antibrowser
+          bytes=$(wc -c < blood-antibrowser)
+          echo "blood-antibrowser binary: ${bytes} bytes"
           test "$bytes" -le 2097152
 
       - name: Build & size check (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          blood build bloodskin.main -o bloodskin.exe
-          pwsh -File scripts/check_size.ps1 -Binary bloodskin.exe -MaxMB 2.0
+          blood build antibrowser.main -o blood-antibrowser.exe
+          pwsh -File scripts/check_size.ps1 -Binary blood-antibrowser.exe -MaxMB 2.0
 
   macos-manual:
     name: Build & Test (macOS manual)
@@ -77,4 +77,4 @@ jobs:
           blood check
           blood lint
           blood test
-          blood build bloodskin.main -o bloodskin
+          blood build antibrowser.main -o blood-antibrowser

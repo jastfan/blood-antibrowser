@@ -17,7 +17,7 @@ test "mcp initialize and tools/list return valid quiet json-rpc" {
     provide { std.sys.MemFs, std.sys.Net.Live, std.sys.Dns.Live, std.sys.SystemProcess } {
         let init_res = handle_mcp_line("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\"}", mut st, 59i64) ?? ""
         assert init_res.contains("\"protocolVersion\":\"2024-11-05\"")
-        assert init_res.contains("\"name\":\"bloodskin\"")
+        assert init_res.contains("\"name\":\"blood-antibrowser\"")
 
         let tools_res = handle_mcp_line("{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}", mut st, 59i64) ?? ""
         assert tools_res.contains("\"list_profiles\"")

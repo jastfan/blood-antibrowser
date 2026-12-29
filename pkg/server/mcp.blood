@@ -45,7 +45,7 @@ pub fn handle_mcp_line(line: str, mut st: State, now_s: i64) -> Option<str> need
         return .None
     }
     if (method == "initialize") {
-        return .Some("{\"jsonrpc\":\"2.0\",\"id\":$id_raw,\"result\":{\"protocolVersion\":\"2024-11-05\",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"bloodskin\",\"version\":\"0.1.0\"}}}")
+        return .Some("{\"jsonrpc\":\"2.0\",\"id\":$id_raw,\"result\":{\"protocolVersion\":\"2024-11-05\",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"blood-antibrowser\",\"version\":\"0.1.0\"}}}")
     }
     if (method == "ping") {
         return .Some("{\"jsonrpc\":\"2.0\",\"id\":$id_raw,\"result\":{}}")

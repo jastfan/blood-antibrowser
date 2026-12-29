@@ -1,6 +1,6 @@
 namespace server
 
-/// Render the self-contained dark obsidian BloodSkin Console UI served at `/__ui`.
+/// Render the self-contained dark obsidian Blood-AntiBrowser Console UI served at `/__ui`.
 pub fn render_ui_html(port: u16) -> str {
     let p_str = std.text.show(port.to_u64())
     """
@@ -9,7 +9,7 @@ pub fn render_ui_html(port: u16) -> str {
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>BloodSkin Console</title>
+<title>Blood-AntiBrowser Console</title>
 <style>
 :root{--bg:#0b0d11;--panel:#12161d;--panel2:#181d27;--border:#262d3b;--text:#eef2f7;--muted:#8d99ae;--red:#dc1f3a;--red2:#ff3b57;--ok:#22c55e;--warn:#f59e0b;--mono:ui-monospace,SFMono-Regular,Consolas,monospace;--sans:system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
 *{box-sizing:border-box}
@@ -76,7 +76,7 @@ pre{background:#090b10;border:1px solid #1e2430;border-radius:8px;padding:12px;f
 <header class="top">
   <div class="brand">
     <svg class="drop" viewBox="0 0 120 150"><path d="M60 8 Q68 -2 74 12 L106 72 A50 50 0 1 1 14 72 Z"/></svg>
-    <div class="word">BLOOD<span>SKIN</span></div>
+    <div class="word">BLOOD<span>-ANTIBROWSER</span></div>
     <span class="tag">v0.1.0 &middot; 127.0.0.1:${p_str}</span>
   </div>
   <div class="actions">
@@ -115,7 +115,7 @@ pre{background:#090b10;border:1px solid #1e2430;border-radius:8px;padding:12px;f
   </section>
 
   <div class="note">
-    <strong>Honest architecture note:</strong> BloodSkin is a pure Blood 0.0.25 local control plane (profiles, coherent fingerprints, proxies, cookies, RFC 6238 TOTP 2FA, REST API, MCP server, launcher). It launches real locally installed kernels (Blood Browser, Chrome, Edge) with isolated <code>--user-data-dir</code> and CDP ports &mdash; it does <strong>not</strong> compile a patched Chromium C++ fork.
+    <strong>Honest architecture note:</strong> Blood-AntiBrowser is a pure Blood 0.0.25 local control plane (profiles, coherent fingerprints, proxies, cookies, RFC 6238 TOTP 2FA, REST API, MCP server, launcher). It launches real locally installed kernels (Blood Browser, Chrome, Edge) with isolated <code>--user-data-dir</code> and CDP ports &mdash; it does <strong>not</strong> compile a patched Chromium C++ fork.
   </div>
 </main>
 

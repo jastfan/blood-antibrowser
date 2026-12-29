@@ -106,7 +106,7 @@ test "totp matches official RFC 6238 SHA-1 vectors" {
 }
 
 test "otpauth parser decodes secret issuer digits and period" {
-    let uri = "otpauth://totp/BloodSkin:alice?secret=JBSWY3DPEHPK3PXP&issuer=BloodSkin&digits=6&period=30"
+    let uri = "otpauth://totp/Blood-AntiBrowser:alice?secret=JBSWY3DPEHPK3PXP&issuer=Blood-AntiBrowser&digits=6&period=30"
     let acct = match parse_otpauth(uri) {
         .Ok(a) => a
         .Err(_) => {
@@ -114,7 +114,7 @@ test "otpauth parser decodes secret issuer digits and period" {
             TotpAccount {}
         }
     }
-    assert acct.issuer == "BloodSkin"
+    assert acct.issuer == "Blood-AntiBrowser"
     assert acct.secret_b32 == "JBSWY3DPEHPK3PXP"
     assert acct.digits == 6u64
     assert acct.period == 30u64

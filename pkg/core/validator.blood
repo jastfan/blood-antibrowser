@@ -178,7 +178,7 @@ pub fn filter_profiles(vault: Vault, group_filter: str, tag_filter: str) -> Vec<
 /// Serialize cookies in standard Netscape `cookies.txt` TSV format.
 pub fn cookies_to_netscape(cookies: Vec<CookieEntry>) -> str {
     let out = std.bytes.Bytes.new()
-    out.push_str("# Netscape HTTP Cookie File\n# Exported by BloodSkin 0.1.0\n\n")
+    out.push_str("# Netscape HTTP Cookie File\n# Exported by Blood-AntiBrowser 0.1.0\n\n")
     for ck in cookies {
         let dom = ck.domain.trim()
         let sub = if (dom.starts_with(".")) { "TRUE" } else { "FALSE" }
@@ -199,7 +199,7 @@ pub fn cookies_to_netscape(cookies: Vec<CookieEntry>) -> str {
         out.push_str(ck.value)
         out.push_byte(10u8)
     }
-    out.to_str() catch { std.Malformed => "# BloodSkin: UTF-8 encoding error in cookie value\n" }
+    out.to_str() catch { std.Malformed => "# Blood-AntiBrowser: UTF-8 encoding error in cookie value\n" }
 }
 
 /// Parse Netscape `cookies.txt` TSV lines into `CookieEntry` items.

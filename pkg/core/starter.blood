@@ -36,7 +36,7 @@ pub fn starter_vault(profiles_root: str) -> Vault {
         totp: [
             TotpAccount {
                 label: "demo@example.com",
-                issuer: "BloodSkinDemo",
+                issuer: "BloodAntiBrowserDemo",
                 secret_b32: "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ",
                 digits: 6u64,
                 period: 30u64,

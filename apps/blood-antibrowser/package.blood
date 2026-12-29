@@ -1,7 +1,7 @@
 Package {
-    name: "bloodskin"
+    name: "antibrowser"
     version: "0.1.0"
-    entry: "bloodskin.main"
+    entry: "antibrowser.main"
     deps: [
         Dep { name: "core", caps: [] }
         Dep { name: "store", caps: [.Fs] }

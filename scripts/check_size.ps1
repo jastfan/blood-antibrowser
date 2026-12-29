@@ -1,5 +1,5 @@
 param(
-    [string]$Binary = "bloodskin.exe",
+    [string]$Binary = "blood-antibrowser.exe",
     [double]$MaxMB = 2.0
 )
 

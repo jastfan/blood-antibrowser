@@ -1,9 +1,9 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="-12 -14 1590 282" fill="#dc1f3a" role="img" aria-label="BloodSkin">
-  <title>BloodSkin</title>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-14 -14 2850 282" fill="#dc1f3a" role="img" aria-label="Blood-AntiBrowser">
+  <title>Blood-AntiBrowser</title>
   <defs>
-    <filter id="ink" x="-3%" y="-6%" width="106%" height="112%" color-interpolation-filters="sRGB">
-      <feTurbulence type="fractalNoise" baseFrequency="0.0042 0.006" numOctaves="2" seed="23" result="n"/>
-      <feDisplacementMap in="SourceGraphic" in2="n" scale="8.5" xChannelSelector="R" yChannelSelector="G"/>
+    <filter id="ink" x="-2%" y="-6%" width="104%" height="112%" color-interpolation-filters="sRGB">
+      <feTurbulence type="fractalNoise" baseFrequency="0.0042 0.006" numOctaves="2" seed="29" result="n"/>
+      <feDisplacementMap in="SourceGraphic" in2="n" scale="7.5" xChannelSelector="R" yChannelSelector="G"/>
     </filter>
   </defs>
   <g filter="url(#ink)">
@@ -19,14 +19,30 @@
       <path d="M494 -4 Q562 -4 562 66 V146 Q562 216 494 216 Q426 216 426 146 V66 Q426 -4 494 -4 Z M494 38 Q472 38 472 68 V144 Q472 174 494 174 Q516 174 516 144 V68 Q516 38 494 38 Z"/>
       <!-- D -->
       <path d="M586 0 H664 Q724 0 724 68 V144 Q724 212 664 212 H586 Z M632 40 V172 H658 Q678 172 678 140 V72 Q678 40 658 40 Z"/>
-      <!-- S -->
-      <path d="M824 -4 Q890 -4 890 58 V70 H846 V58 Q846 36 822 36 Q798 36 798 56 Q798 76 832 90 Q894 112 894 158 Q894 216 822 216 Q750 216 750 152 V138 H794 V152 Q794 176 822 176 Q850 176 850 156 Q850 134 816 120 Q754 96 754 54 Q754 -4 824 -4 Z"/>
-      <!-- K -->
-      <path d="M920 0 H966 V86 L1018 0 H1068 L1008 98 L1074 212 H1022 L966 116 V212 H920 Z"/>
-      <!-- I -->
-      <path d="M1098 0 H1146 V212 H1098 Z"/>
+      <!-- - -->
+      <path d="M752 88 H826 V128 H752 Z"/>
+      <!-- A -->
+      <path d="M904 0 H958 L1012 212 H964 L952 164 H910 L898 212 H850 Z M931 56 L918 122 H944 Z"/>
       <!-- N -->
-      <path d="M1178 0 H1224 L1278 128 V0 H1322 V212 H1278 L1222 82 V212 H1178 Z"/>
+      <path d="M1034 0 H1080 L1134 128 V0 H1178 V212 H1134 L1078 82 V212 H1034 Z"/>
+      <!-- T -->
+      <path d="M1202 0 H1336 V42 H1292 V212 H1246 V42 H1202 Z"/>
+      <!-- I -->
+      <path d="M1360 0 H1406 V212 H1360 Z"/>
+      <!-- B -->
+      <path d="M1436 0 H1524 Q1560 0 1560 44 V60 Q1560 88 1532 98 Q1564 108 1564 144 V162 Q1564 212 1524 212 H1436 Z M1480 38 V82 H1504 Q1516 82 1516 60 Q1516 38 1504 38 Z M1480 120 V174 H1508 Q1520 174 1520 147 Q1520 120 1508 120 Z"/>
+      <!-- R -->
+      <path d="M1588 0 H1676 Q1718 0 1718 52 V72 Q1718 108 1686 120 L1724 212 H1674 L1640 128 H1634 V212 H1588 Z M1634 40 V88 H1660 Q1674 88 1674 64 Q1674 40 1660 40 Z"/>
+      <!-- O -->
+      <path d="M1808 -4 Q1876 -4 1876 66 V146 Q1876 216 1808 216 Q1740 216 1740 146 V66 Q1740 -4 1808 -4 Z M1808 38 Q1786 38 1786 68 V144 Q1786 174 1808 174 Q1830 174 1830 144 V68 Q1830 38 1808 38 Z"/>
+      <!-- W -->
+      <path d="M1896 0 H1940 L1960 132 L1980 28 H2008 L2028 132 L2048 0 H2092 L2054 212 H2006 L1994 128 L1982 212 H1934 Z"/>
+      <!-- S -->
+      <path d="M2188 -4 Q2254 -4 2254 58 V70 H2210 V58 Q2210 36 2186 36 Q2162 36 2162 56 Q2162 76 2196 90 Q2258 112 2258 158 Q2258 216 2186 216 Q2114 216 2114 152 V138 H2158 V152 Q2158 176 2186 176 Q2214 176 2214 156 Q2214 134 2180 120 Q2118 96 2118 54 Q2118 -4 2188 -4 Z"/>
+      <!-- E -->
+      <path d="M2280 0 H2400 V42 H2326 V86 H2388 V126 H2326 V170 H2404 V212 H2280 Z"/>
+      <!-- R -->
+      <path d="M2428 0 H2516 Q2558 0 2558 52 V72 Q2558 108 2526 120 L2564 212 H2514 L2480 128 H2474 V212 H2428 Z M2474 40 V88 H2500 Q2514 88 2514 64 Q2514 40 2500 40 Z"/>
     </g>
   </g>
 </svg>

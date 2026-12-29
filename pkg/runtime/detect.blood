@@ -101,7 +101,7 @@ pub fn detect_engines(paths: HostPaths) -> Vec<core.EngineInfo> needs { std.sys.
             mode: "chromium",
             available: false,
             supports_cdp: true,
-            note: "Not detected (set BLOODSKIN_CHROME_PATH to override)",
+            note: "Not detected (set BLOOD_ANTIBROWSER_CHROME_PATH to override)",
         })
     }
 
