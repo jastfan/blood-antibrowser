@@ -1,0 +1,152 @@
+namespace core
+
+priv fn b32_val(b: u8) -> Option<u8> {
+    if (b >= 65u8 && b <= 90u8) { .Some(b - 65u8) }
+    else if (b >= 97u8 && b <= 122u8) { .Some(b - 97u8) }
+    else if (b >= 50u8 && b <= 55u8) { .Some((b - 50u8) + 26u8) }
+    else { .None }
+}
+
+/// Decode an RFC 4648 Base32 secret (ignoring spaces, dashes, and `=` padding).
+pub fn base32_decode(secret: str) -> Result<Vec<u8>, str> {
+    let out: Vec<u8> = []
+    let buffer: u64 = 0
+    let bits: u64 = 0
+    let i: u64 = 0
+    while (i < secret.len()) {
+        let b = secret.byte(i)
+        if (b == 32u8 || b == 9u8 || b == 10u8 || b == 13u8 || b == 45u8 || b == 61u8) {
+            i += 1
+            continue
+        }
+        match b32_val(b) {
+            .Some(v) => {
+                buffer = (buffer << 5) | v.to_u64()
+                bits += 5
+                if (bits >= 8) {
+                    bits -= 8
+                    out.push(((buffer >> bits) & 0xffu64).to_u8())
+                }
+            }
+            .None => return .Err("invalid Base32 character in TOTP secret")
+        }
+        i += 1
+    }
+    if (out.is_empty()) { return .Err("TOTP secret is empty") }
+    .Ok(out)
+}
+
+/// Check whether a Base32 TOTP secret is syntactically valid.
+pub fn is_valid_totp_secret(secret: str) -> bool {
+    match base32_decode(secret) {
+        .Ok(_) => true
+        .Err(_) => false
+    }
+}
+
+/// Compute a raw RFC 6238 HMAC-SHA1 TOTP code for `unix_secs`.
+pub fn compute_totp_code(secret_b32: str, unix_secs: i64, digits: u64, period: u64) -> Result<TotpCode, str> {
+    let key = match base32_decode(secret_b32) {
+        .Ok(k) => k
+        .Err(e) => return .Err(e)
+    }
+    let step_s = if (period == 0) { 30u64 } else { period }
+    let n_digits = if (digits == 8) { 8u64 } else { 6u64 }
+    let t = if (unix_secs < 0i64) { 0u64 } else { unix_secs.to_u64() }
+    let counter = t / step_s
+    let rem = step_s - (t % step_s)
+
+    let msg_b = std.bytes.Bytes.new()
+    msg_b.push_u64_be(counter)
+    let mac: Vec<u8> = []
+    let zi: u64 = 0
+    while (zi < std.crypto.HMAC_SHA1_LEN) {
+        mac.push(0u8)
+        zi += 1
+    }
+    std.crypto.hmac_sha1_into(key.view_of(), msg_b.view_of(), mut mac.view_of_mut())
+
+    let m = mac.view_of()
+    let offset = (m[19] & 0x0fu8).to_u64()
+    let b0 = (m[offset] & 0x7fu8).to_u64() << 24
+    let b1 = m[offset + 1].to_u64() << 16
+    let b2 = m[offset + 2].to_u64() << 8
+    let b3 = m[offset + 3].to_u64()
+    let bin_code = b0 | b1 | b2 | b3
+    let modulo = if (n_digits == 8) { 100000000u64 } else { 1000000u64 }
+    let val = bin_code % modulo
+    let raw_s = std.text.show(val)
+    let padded = std.bytes.Bytes.new()
+    let pad_n = if (raw_s.len() < n_digits) { n_digits - raw_s.len() } else { 0u64 }
+    let p: u64 = 0
+    while (p < pad_n) {
+        padded.push_byte(48u8)
+        p += 1
+    }
+    padded.push_str(raw_s)
+    let code_s = padded.to_str() catch { std.Malformed => raw_s }
+
+    .Ok(TotpCode {
+        label: "",
+        issuer: "",
+        code: code_s,
+        remaining_s: rem,
+        period: step_s,
+        digits: n_digits,
+    })
+}
+
+/// Compute a TOTP token for a stored `TotpAccount`.
+pub fn compute_account_totp(acct: TotpAccount, unix_secs: i64) -> Result<TotpCode, str> {
+    match compute_totp_code(acct.secret_b32, unix_secs, acct.digits, acct.period) {
+        .Ok(tc) => {
+            let out = tc.clone()
+            out.label = acct.label.clone()
+            out.issuer = acct.issuer.clone()
+            .Ok(out)
+        }
+        .Err(e) => .Err(e)
+    }
+}
+
+/// Parse a simple `otpauth://totp/...` URI into a `TotpAccount`.
+pub fn parse_otpauth(uri: str) -> Result<TotpAccount, str> {
+    let s = uri.trim()
+    if (!lower_ascii(s).starts_with("otpauth://totp/")) {
+        return .Err("expected otpauth://totp/ URI")
+    }
+    let rest = s[15..s.len()].clone()
+    let label = rest.clone()
+    let query = ""
+    let q = rest.find("?") catch { std.NotFound => rest.len() }
+    if (q < rest.len()) {
+        label = rest[0..q].clone()
+        query = rest[(q + 1)..rest.len()].clone()
+    }
+    let secret = ""
+    let issuer = ""
+    let digits = 6u64
+    let period = 30u64
+    let pairs = query.split("&")
+    for pair in pairs {
+        let eq = pair.find("=") catch { std.NotFound => pair.len() }
+        if (eq < pair.len()) {
+            let k = lower_ascii(pair[0..eq].clone())
+            let v = pair[(eq + 1)..pair.len()].clone()
+            if (k == "secret") { secret = v }
+            else if (k == "issuer") { issuer = v }
+            else if (k == "digits") { digits = parse_u64_opt(v) ?? 6u64 }
+            else if (k == "period") { period = parse_u64_opt(v) ?? 30u64 }
+        }
+    }
+    if (!is_valid_totp_secret(secret)) {
+        return .Err("otpauth URI missing valid Base32 secret")
+    }
+    .Ok(TotpAccount {
+        label: label,
+        issuer: issuer,
+        secret_b32: upper_ascii(secret),
+        digits: if (digits == 8) { 8u64 } else { 6u64 },
+        period: if (period == 0) { 30u64 } else { period },
+    })
+}

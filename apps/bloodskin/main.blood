@@ -1,0 +1,589 @@
+namespace bloodskin
+
+priv fn out_line(s: str) -> bool needs { std.sys.Stdio } {
+    std.sys.Stdio.write_out("$s\n") catch {
+        std.sys.IoError { .. } => {
+            std.sys.Stdio.eprintln("bloodskin: failed to write stdout")
+            return false
+        }
+    }
+    true
+}
+
+priv fn live_hash_key() -> std.crypto.SipKey needs { std.sys.Random, std.sys.Stdio } {
+    std.crypto.SipKey.random() catch {
+        std.os.Errno { .. } => {
+            std.sys.Stdio.eprintln("bloodskin: OS random unavailable, falling back to default SipHash key")
+            core.default_hash_key()
+        }
+    }
+}
+
+priv fn collect_args() -> Vec<str> needs { std.sys.Env } {
+    std.os.args()
+}
+
+priv fn flag_value(args: Vec<str>, short_f: str, long_f: str) -> Option<str> {
+    let i: u64 = 0
+    while (i < args.len()) {
+        let a = args.get_cloned(i) ?? ""
+        if ((a == short_f || a == long_f) && i + 1 < args.len()) {
+            return args.get_cloned(i + 1)
+        }
+        i += 1
+    }
+    .None
+}
+
+priv fn has_flag(args: Vec<str>, flag: str) -> bool {
+    for a in args { if (a == flag) { return true } }
+    false
+}
+
+priv fn host_paths() -> runtime.HostPaths needs { std.sys.Env } {
+    runtime.HostPaths {
+        local_app_data: std.sys.Env.var("LOCALAPPDATA") ?? "",
+        program_files: std.sys.Env.var("ProgramFiles") ?? "",
+        program_files_x86: std.sys.Env.var("ProgramFiles(x86)") ?? "",
+        home: std.sys.Env.var("HOME") ?? (std.sys.Env.var("USERPROFILE") ?? ""),
+        custom_blood_browser: std.sys.Env.var("BLOOD_BROWSER_PATH") ?? "",
+        custom_chrome: std.sys.Env.var("BLOODSKIN_CHROME_PATH") ?? "",
+    }
+}
+
+priv fn unix_now_s() -> i64 needs { std.sys.Clock } {
+    std.sys.Clock.wall().ns / 1000000000i64
+}
+
+priv fn default_vault_dir(args: Vec<str>) -> str needs { std.sys.Env } {
+    match flag_value(args, "-d", "--vault") {
+        .Some(v) => return v
+        .None => ()
+    }
+    match std.sys.Env.var("BLOODSKIN_HOME") {
+        .Some(h) => {
+            if (!h.trim().is_empty()) { return h }
+        }
+        .None => ()
+    }
+    "./bloodskin-vault"
+}
+
+priv fn load_or_init(vault_dir: str) -> (core.Vault, str, str) needs { std.sys.Fs, std.sys.Stdio } {
+    let vault_path = store.join_path(vault_dir, "vault.json")
+    let profiles_root = store.join_path(vault_dir, "profiles")
+    let exists = std.sys.Fs.exists(vault_path) catch { std.sys.IoError { .. } => false }
+    if (exists) {
+        let loaded = store.load_vault(vault_path) catch {
+            std.sys.IoError { .. } => {
+                std.sys.Stdio.eprintln("bloodskin: IO error reading $vault_path")
+                return (core.starter_vault(profiles_root), vault_path, profiles_root)
+            }
+            std.Malformed { .. } => {
+                std.sys.Stdio.eprintln("bloodskin: invalid UTF-8 in $vault_path")
+                return (core.starter_vault(profiles_root), vault_path, profiles_root)
+            }
+            std.json.Bad { .. } => {
+                std.sys.Stdio.eprintln("bloodskin: invalid JSON in $vault_path")
+                return (core.starter_vault(profiles_root), vault_path, profiles_root)
+            }
+        }
+        return (loaded, vault_path, profiles_root)
+    }
+    let created = store.init_vault_dir(vault_dir) catch {
+        std.sys.IoError { .. } => {
+            std.sys.Stdio.eprintln("bloodskin: failed to initialize $vault_dir")
+            core.starter_vault(profiles_root)
+        }
+    }
+    (created, vault_path, profiles_root)
+}
+
+priv fn help_text() -> str {
+    """
+    bloodskin 0.1.0 — Pure Blood anti-detect browser control plane (Moltskin-Browser alternative)
+
+    NOTE: BloodSkin replaces the Python/FastAPI control plane in pure Blood 0.0.25.
+    It launches real locally installed browser kernels (Blood Browser, Chrome, Edge)
+    with isolated --user-data-dir, CDP ports, proxy args, and coherent fingerprints.
+    It does NOT ship a forked/patched Chromium C++ binary.
+
+    USAGE:
+      bloodskin init [dir]
+      bloodskin doctor [--json]
+      bloodskin engines [--json]
+      bloodskin check <vault.json> [--json]
+      bloodskin serve [--vault DIR] [--port 8787]
+      bloodskin profiles list|create|show|verify|reset|args|launch|stop|delete [options]
+      bloodskin proxy list|parse|add|test|align [options]
+      bloodskin totp <base32-secret|profile-id> [--vault DIR] [--at UNIX_S] [--digits 6|8] [--json]
+      bloodskin cookies export|import|copy [options]
+      bloodskin mcp [--vault DIR]
+      bloodskin version
+      bloodskin help
+    """
+}
+
+priv fn find_px_opt(vault: core.Vault, px_id: str) -> Option<core.ProxyConfig> {
+    if (px_id.is_empty()) { return .None }
+    match core.find_proxy_index(vault, px_id) {
+        .Some(i) => vault.proxies.get_cloned(i)
+        .None => .None
+    }
+}
+
+priv fn run_mcp_loop(mut st: server.State) -> u8 needs { std.sys.Fs, std.sys.Net, std.sys.Dns, std.sys.Clock, std.sys.Process, std.sys.Stdio } {
+    let reader = std.io.StdinLineReader.new(.{})
+    while (true) {
+        let next = reader.next_line() catch {
+            std.sys.IoError { .. } => break
+            std.Malformed { .. } => continue
+            std.io.TooLong { .. } => continue
+        }
+        match next {
+            .Some(line) => {
+                match server.handle_mcp_line(line, mut st, unix_now_s()) {
+                    .Some(reply_json) => {
+                        if (!out_line(reply_json)) { return 1u8 }
+                    }
+                    .None => ()
+                }
+            }
+            .None => break
+        }
+    }
+    0u8
+}
+
+pub fn main() -> u8 needs { std.sys.Fs, std.sys.Net, std.sys.Dns, std.sys.Clock, std.sys.Env, std.sys.Stdio, std.sys.Random, std.sys.Process } {
+    let args = collect_args()
+    if (args.is_empty()) {
+        let _ = out_line(help_text())
+        return 0u8
+    }
+    let cmd = args.get_cloned(0) ?? "help"
+    let as_json = has_flag(args, "--json")
+
+    if (cmd == "help" || cmd == "--help" || cmd == "-h") {
+        let _ = out_line(help_text())
+        return 0u8
+    }
+    if (cmd == "version" || cmd == "--version" || cmd == "-V") {
+        let _ = out_line("bloodskin 0.1.0 (pure Blood 0.0.25, zero third-party deps)")
+        return 0u8
+    }
+
+    let hkey = live_hash_key()
+    let engines = runtime.detect_engines(host_paths())
+
+    if (cmd == "engines" || cmd == "doctor") {
+        if (as_json) {
+            let _ = out_line(std.json.encode(engines))
+            return 0u8
+        }
+        let _ = out_line("BloodSkin 0.1.0 Host Doctor")
+        let _ = out_line("===========================")
+        let found: u64 = 0
+        for e in engines {
+            let mark = if (e.available) { "[OK]" } else { "[--]" }
+            if (e.available) { found += 1 }
+            let detail = if (e.available) { e.path.clone() } else { e.note.clone() }
+            let _ = out_line("  $mark ${e.id} (${e.name}) -> $detail")
+        }
+        let _ = out_line("")
+        let _ = out_line("Detected kernels: $found / ${engines.len()}")
+        let _ = out_line("Note: No Chromium C++ fork is bundled; BloodSkin orchestrates the kernels above.")
+        return 0u8
+    }
+
+    if (cmd == "init") {
+        let dir = if (args.len() >= 2 && !(args.get_cloned(1) ?? "").starts_with("-")) {
+            args.get_cloned(1) ?? "./bloodskin-vault"
+        } else {
+            default_vault_dir(args)
+        }
+        let vault = store.init_vault_dir(dir) catch {
+            std.sys.IoError { .. } => {
+                std.sys.Stdio.eprintln("bloodskin: failed to init vault at $dir")
+                return 1u8
+            }
+        }
+        let _ = out_line("Initialized BloodSkin vault at $dir (${vault.profiles.len()} profiles, ${vault.proxies.len()} demo proxy)")
+        return 0u8
+    }
+
+    if (cmd == "check") {
+        let path = args.get_cloned(1) ?? "./bloodskin-vault/vault.json"
+        let v = store.load_vault(path) catch {
+            std.sys.IoError { .. } => { std.sys.Stdio.eprintln("failed to read $path"); return 3u8 }
+            std.Malformed { .. } => { std.sys.Stdio.eprintln("invalid UTF-8 in $path"); return 2u8 }
+            std.json.Bad { .. } => { std.sys.Stdio.eprintln("invalid JSON in $path"); return 2u8 }
+        }
+        let diags = core.validate_vault(v, hkey)
+        let errs = core.count_errors(diags)
+        if (as_json) {
+            let _ = out_line(std.json.encode(diags))
+        } else {
+            if (diags.is_empty()) {
+                let _ = out_line("ok: $path (${v.profiles.len()} profiles, 0 issues)")
+            } else {
+                for d in diags {
+                    let _ = out_line("[${d.level}] ${d.code}: ${d.message}")
+                }
+                let _ = out_line("errors: $errs")
+            }
+        }
+        return if (errs > 0u64) { 2u8 } else { 0u8 }
+    }
+
+    if (cmd == "totp") {
+        let target = args.get_cloned(1) ?? ""
+        if (target.is_empty()) {
+            std.sys.Stdio.eprintln("usage: bloodskin totp <base32-secret|profile-id> [--at UNIX_S] [--digits 6|8] [--json]")
+            return 2u8
+        }
+        let at_s = match flag_value(args, "--at", "--at") {
+            .Some(v) => core.parse_i64_opt(v) ?? unix_now_s()
+            .None => unix_now_s()
+        }
+        let digits = match flag_value(args, "--digits", "--digits") {
+            .Some(v) => core.parse_u64_opt(v) ?? 6u64
+            .None => 6u64
+        }
+        let vdir = default_vault_dir(args)
+        let vpath = store.join_path(vdir, "vault.json")
+        let v_exists = std.sys.Fs.exists(vpath) catch { std.sys.IoError { .. } => false }
+        if (v_exists) {
+            let loaded = store.load_vault(vpath) catch {
+                std.sys.IoError { .. } => core.starter_vault(store.join_path(vdir, "profiles"))
+                std.Malformed { .. } => core.starter_vault(store.join_path(vdir, "profiles"))
+                std.json.Bad { .. } => core.starter_vault(store.join_path(vdir, "profiles"))
+            }
+            match core.find_profile_index(loaded, target) {
+                .Some(idx) => {
+                    let prof = loaded.profiles.get_cloned(idx) ?? return 1u8
+                    let codes: Vec<core.TotpCode> = []
+                    for acct in prof.totp {
+                        match core.compute_account_totp(acct, at_s) {
+                            .Ok(tc) => codes.push(tc)
+                            .Err(_) => ()
+                        }
+                    }
+                    if (as_json) {
+                        let _ = out_line(std.json.encode(codes))
+                    } else if (codes.is_empty()) {
+                        let _ = out_line("No TOTP accounts stored on profile '$target'")
+                    } else {
+                        for tc in codes {
+                            let _ = out_line("${tc.code}  (${tc.remaining_s}s left)  ${tc.issuer} ${tc.label}")
+                        }
+                    }
+                    return 0u8
+                }
+                .None => ()
+            }
+        }
+        match core.compute_totp_code(target, at_s, digits, 30u64) {
+            .Ok(tc) => {
+                if (as_json) { let _ = out_line(std.json.encode(tc)) }
+                else { let _ = out_line("${tc.code}  (${tc.remaining_s}s left)") }
+                return 0u8
+            }
+            .Err(msg) => {
+                std.sys.Stdio.eprintln("bloodskin totp: $msg")
+                return 2u8
+            }
+        }
+    }
+
+    let vdir = default_vault_dir(args)
+    let (vault, vpath, proot) = load_or_init(vdir)
+
+    if (cmd == "mcp") {
+        let st = server.new_state(vault, vpath, proot, hkey, engines)
+        return run_mcp_loop(mut st)
+    }
+
+    if (cmd == "serve") {
+        let port: u16 = match flag_value(args, "-p", "--port") {
+            .Some(ps) => {
+                let pu = core.parse_u64_opt(ps) ?? 8787u64
+                if (pu > 0 && pu <= 65535) { pu.to_u16() } else { 8787u16 }
+            }
+            .None => 8787u16
+        }
+        let st = server.new_state(vault, vpath, proot, hkey, engines)
+        server.serve_api(mut st, port) catch {
+            std.sys.IoError { .. } => {
+                std.sys.Stdio.eprintln("bloodskin: server failed on 127.0.0.1:$port")
+                return 1u8
+            }
+        }
+        return 0u8
+    }
+
+    if (cmd == "profiles") {
+        let sub = args.get_cloned(1) ?? "list"
+        if (sub == "list") {
+            if (as_json) {
+                let _ = out_line(std.json.encode(vault.profiles))
+            } else {
+                for p in vault.profiles {
+                    let rep = core.check_coherence(p)
+                    let ok_lbl = if (rep.coherent) { "coherent:${rep.score}" } else { "issues:${rep.issues.len()}" }
+                    let _ = out_line("${p.id}\t${p.fingerprint.os}\t${p.kernel}\tcdp:${p.cdp_port}\t${p.status}\t$ok_lbl\t${p.name}")
+                }
+            }
+            return 0u8
+        }
+        if (sub == "create") {
+            let name = flag_value(args, "-n", "--name") ?? (args.get_cloned(2) ?? "")
+            if (name.trim().is_empty()) {
+                std.sys.Stdio.eprintln("usage: bloodskin profiles create --name NAME [--os windows|macos|linux] [--group G] [--kernel auto|chrome|edge|blood-browser]")
+                return 2u8
+            }
+            let pid = core.safe_id(flag_value(args, "--id", "--id") ?? name)
+            let os_f = flag_value(args, "--os", "--os") ?? "windows"
+            let group = flag_value(args, "--group", "--group") ?? "default"
+            let kernel = flag_value(args, "--kernel", "--kernel") ?? "auto"
+            let loc = flag_value(args, "--locale", "--locale") ?? "en-US"
+            let tz = flag_value(args, "--tz", "--timezone") ?? "America/New_York"
+            let seed = unix_now_s().to_u64() + vault.profiles.len() * 131u64
+            let fp = core.generate_fingerprint(os_f, seed, loc, tz)
+            let prof = core.Profile {
+                id: pid.clone(),
+                name: name,
+                group: group,
+                tags: [fp.os.clone()],
+                kernel: kernel,
+                user_data_dir: store.join_path(proot, pid),
+                cdp_port: core.next_cdp_port(vault),
+                fingerprint: fp,
+                warmup_urls: ["https://example.com"],
+            }
+            let _ = store.ensure_profile_dir(prof) catch {
+                std.sys.IoError { .. } => { std.sys.Stdio.eprintln("failed to create profile dir"); return 1u8 }
+            }
+            vault.profiles.push(prof.clone())
+            store.save_vault(vpath, vault) catch {
+                std.sys.IoError { .. } => { std.sys.Stdio.eprintln("failed to save vault"); return 1u8 }
+            }
+            if (as_json) { let _ = out_line(std.json.encode(prof)) }
+            else { let _ = out_line("Created profile ${prof.id} (${prof.fingerprint.os}, CDP :${prof.cdp_port})") }
+            return 0u8
+        }
+        let pid = args.get_cloned(2) ?? ""
+        let idx = match core.find_profile_index(vault, pid) {
+            .Some(i) => i
+            .None => {
+                std.sys.Stdio.eprintln("profile '$pid' not found")
+                return 2u8
+            }
+        }
+        let prof = vault.profiles.get_cloned(idx) ?? return 1u8
+        if (sub == "show") {
+            let _ = out_line(std.json.encode_pretty(prof))
+            return 0u8
+        }
+        if (sub == "verify") {
+            let rep = core.check_coherence(prof)
+            if (as_json) { let _ = out_line(std.json.encode(rep)) }
+            else {
+                let st_lbl = if (rep.coherent) { "COHERENT" } else { "INCOHERENT" }
+                let _ = out_line("$pid: $st_lbl (score ${rep.score}/100)")
+                for iss in rep.issues { let _ = out_line("  [error] $iss") }
+                for w in rep.warnings { let _ = out_line("  [warn]  $w") }
+            }
+            return if (rep.coherent) { 0u8 } else { 2u8 }
+        }
+        if (sub == "reset") {
+            let seed = core.xorshift64(unix_now_s().to_u64() + prof.fingerprint.seed)
+            prof.fingerprint = core.reset_fingerprint(prof.fingerprint, seed)
+            vault.profiles[idx] = prof.clone()
+            store.save_vault(vpath, vault) catch {
+                std.sys.IoError { .. } => { std.sys.Stdio.eprintln("failed to save vault"); return 1u8 }
+            }
+            if (as_json) { let _ = out_line(std.json.encode(prof.fingerprint)) }
+            else { let _ = out_line("Reset fingerprint for $pid (seed ${prof.fingerprint.seed}, Chrome/${prof.fingerprint.browser_version})") }
+            return 0u8
+        }
+        if (sub == "args") {
+            let eng = runtime.pick_engine(engines, flag_value(args, "--kernel", "--kernel") ?? prof.kernel) ?? {
+                std.sys.Stdio.eprintln("no browser kernel detected")
+                return 1u8
+            }
+            let plan = runtime.build_launch_plan(prof, find_px_opt(vault, prof.proxy_id), eng, has_flag(args, "--headless"), flag_value(args, "--url", "--url") ?? "")
+            let _ = out_line(std.json.encode_pretty(plan))
+            return 0u8
+        }
+        if (sub == "launch") {
+            let eng = runtime.pick_engine(engines, flag_value(args, "--kernel", "--kernel") ?? prof.kernel) ?? {
+                std.sys.Stdio.eprintln("no browser kernel detected")
+                return 1u8
+            }
+            match runtime.launch_profile(prof, find_px_opt(vault, prof.proxy_id), eng, has_flag(args, "--headless"), flag_value(args, "--url", "--url") ?? "") {
+                .Ok(res) => {
+                    prof.status = "running"
+                    prof.pid = res.pid
+                    prof.last_launched_s = unix_now_s()
+                    vault.profiles[idx] = prof
+                    store.save_vault(vpath, vault) catch {
+                        std.sys.IoError { .. } => std.sys.Stdio.eprintln("warning: failed to persist PID")
+                    }
+                    if (as_json) { let _ = out_line(std.json.encode(res)) }
+                    else { let _ = out_line("Launched $pid via ${res.kernel_id} (PID ${res.pid}, CDP :${res.cdp_port})") }
+                    return 0u8
+                }
+                .Err(msg) => {
+                    std.sys.Stdio.eprintln("launch failed: $msg")
+                    return 1u8
+                }
+            }
+        }
+        if (sub == "stop") {
+            let ok = match runtime.stop_profile(prof.pid) {
+                .Ok(b) => b
+                .Err(_) => false
+            }
+            prof.status = "stopped"
+            prof.pid = 0u64
+            vault.profiles[idx] = prof
+            store.save_vault(vpath, vault) catch {
+                std.sys.IoError { .. } => std.sys.Stdio.eprintln("warning: failed to save vault")
+            }
+            let _ = out_line("Stopped $pid (terminated=$ok)")
+            return 0u8
+        }
+        if (sub == "delete") {
+            let kept: Vec<core.Profile> = []
+            for item in vault.profiles { if (item.id != pid) { kept.push(item.clone()) } }
+            vault.profiles = kept
+            store.save_vault(vpath, vault) catch {
+                std.sys.IoError { .. } => { std.sys.Stdio.eprintln("failed to save vault"); return 1u8 }
+            }
+            let _ = out_line("Deleted profile $pid")
+            return 0u8
+        }
+    }
+
+    if (cmd == "proxy") {
+        let sub = args.get_cloned(1) ?? "list"
+        if (sub == "list") {
+            if (as_json) {
+                let _ = out_line(std.json.encode(vault.proxies))
+            } else {
+                for px in vault.proxies {
+                    let _ = out_line("${px.id}\t${core.redact_proxy_url(px)}\t${px.country}\t${px.status}\t${px.latency_ms}ms")
+                }
+            }
+            return 0u8
+        }
+        if (sub == "parse") {
+            let raw = args.get_cloned(2) ?? ""
+            let cc = flag_value(args, "--country", "--country") ?? ""
+            match core.parse_proxy_string(raw, "", cc, hkey) {
+                .Ok(px) => { let _ = out_line(std.json.encode_pretty(px)); return 0u8 }
+                .Err(msg) => { std.sys.Stdio.eprintln("proxy parse error: $msg"); return 2u8 }
+            }
+        }
+        if (sub == "add") {
+            let raw = args.get_cloned(2) ?? ""
+            let cc = flag_value(args, "--country", "--country") ?? ""
+            let id_h = flag_value(args, "--id", "--id") ?? ""
+            match core.parse_proxy_string(raw, id_h, cc, hkey) {
+                .Ok(px) => {
+                    vault.proxies.push(px.clone())
+                    store.save_vault(vpath, vault) catch {
+                        std.sys.IoError { .. } => { std.sys.Stdio.eprintln("failed to save vault"); return 1u8 }
+                    }
+                    let _ = out_line("Added proxy ${px.id} -> ${core.redact_proxy_url(px)}")
+                    return 0u8
+                }
+                .Err(msg) => { std.sys.Stdio.eprintln("proxy add error: $msg"); return 2u8 }
+            }
+        }
+        if (sub == "test") {
+            let raw = args.get_cloned(2) ?? ""
+            let px = match core.find_proxy_index(vault, raw) {
+                .Some(idx) => vault.proxies.get_cloned(idx) ?? return 1u8
+                .None => match core.parse_proxy_string(raw, "", "", hkey) {
+                    .Ok(x) => x
+                    .Err(msg) => { std.sys.Stdio.eprintln("proxy test error: $msg"); return 2u8 }
+                }
+            }
+            let res = runtime.probe_tcp(px.host, px.port, 1500i64)
+            if (as_json) { let _ = out_line(std.json.encode(res)) }
+            else {
+                let mark = if (res.reachable) { "REACHABLE" } else { "UNREACHABLE" }
+                let _ = out_line("$mark ${res.host}:${res.port} (${res.resolved_ip}) ${res.latency_ms}ms — ${res.detail}")
+            }
+            return if (res.reachable) { 0u8 } else { 1u8 }
+        }
+        if (sub == "align") {
+            let pid = args.get_cloned(2) ?? ""
+            let px_id = args.get_cloned(3) ?? ""
+            let pi = core.find_profile_index(vault, pid) ?? { std.sys.Stdio.eprintln("profile '$pid' not found"); return 2u8 }
+            let xi = core.find_proxy_index(vault, px_id) ?? { std.sys.Stdio.eprintln("proxy '$px_id' not found"); return 2u8 }
+            let prof = vault.profiles.get_cloned(pi) ?? return 1u8
+            let px = vault.proxies.get_cloned(xi) ?? return 1u8
+            let aligned = core.align_profile_to_proxy(prof, px, hkey)
+            vault.profiles[pi] = aligned.clone()
+            store.save_vault(vpath, vault) catch {
+                std.sys.IoError { .. } => { std.sys.Stdio.eprintln("failed to save vault"); return 1u8 }
+            }
+            let _ = out_line("Aligned $pid to $px_id (${aligned.fingerprint.timezone}, ${aligned.fingerprint.locale})")
+            return 0u8
+        }
+    }
+
+    if (cmd == "cookies") {
+        let sub = args.get_cloned(1) ?? ""
+        if (sub == "export") {
+            let pid = args.get_cloned(2) ?? ""
+            let out_p = flag_value(args, "-o", "--output") ?? (args.get_cloned(3) ?? "")
+            let pi = core.find_profile_index(vault, pid) ?? { std.sys.Stdio.eprintln("profile '$pid' not found"); return 2u8 }
+            let prof = vault.profiles.get_cloned(pi) ?? return 1u8
+            store.export_cookies_file(out_p, prof.cookies) catch {
+                std.sys.IoError { .. } => { std.sys.Stdio.eprintln("failed to export cookies"); return 1u8 }
+            }
+            let _ = out_line("Exported ${prof.cookies.len()} cookie(s) from $pid to $out_p")
+            return 0u8
+        }
+        if (sub == "import") {
+            let pid = args.get_cloned(2) ?? ""
+            let in_p = args.get_cloned(3) ?? ""
+            let pi = core.find_profile_index(vault, pid) ?? { std.sys.Stdio.eprintln("profile '$pid' not found"); return 2u8 }
+            let prof = vault.profiles.get_cloned(pi) ?? return 1u8
+            let imported = store.import_cookies_file(in_p) catch {
+                std.sys.IoError { .. } => { std.sys.Stdio.eprintln("io error reading $in_p"); return 1u8 }
+                std.Malformed { .. } => { std.sys.Stdio.eprintln("invalid utf-8 in $in_p"); return 2u8 }
+                std.json.Bad { .. } => { std.sys.Stdio.eprintln("invalid json in $in_p"); return 2u8 }
+            }
+            for ck in imported { prof.cookies.push(ck.clone()) }
+            vault.profiles[pi] = prof
+            store.save_vault(vpath, vault) catch {
+                std.sys.IoError { .. } => { std.sys.Stdio.eprintln("failed to save vault"); return 1u8 }
+            }
+            let _ = out_line("Imported ${imported.len()} cookie(s) into $pid")
+            return 0u8
+        }
+        if (sub == "copy") {
+            let from_id = args.get_cloned(2) ?? ""
+            let to_id = args.get_cloned(3) ?? ""
+            let dom = flag_value(args, "--domain", "--domain") ?? ""
+            match store.copy_cookies_between(mut vault, from_id, to_id, dom) {
+                .Ok(n) => {
+                    store.save_vault(vpath, vault) catch {
+                        std.sys.IoError { .. } => { std.sys.Stdio.eprintln("failed to save vault"); return 1u8 }
+                    }
+                    let _ = out_line("Copied $n cookie(s) from $from_id to $to_id")
+                    return 0u8
+                }
+                .Err(msg) => { std.sys.Stdio.eprintln("cookie copy error: $msg"); return 2u8 }
+            }
+        }
+    }
+
+    std.sys.Stdio.eprintln("unknown command: $cmd (try: bloodskin help)")
+    2u8
+}

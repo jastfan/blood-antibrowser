@@ -1,0 +1,152 @@
+namespace runtime
+
+/// Result of a real TCP reachability probe against a proxy or local port.
+@derive(std.Json)
+pub struct ProbeResult {
+    pub host: str = ""
+    pub port: u16 = 0
+    pub reachable: bool = false
+    pub latency_ms: u64 = 0
+    pub resolved_ip: str = ""
+    pub detail: str = ""
+}
+
+/// Result of probing a running browser's CDP `/json/version` endpoint.
+@derive(std.Json)
+pub struct CdpProbeResult {
+    pub port: u16 = 0
+    pub reachable: bool = false
+    pub browser: str = ""
+    pub protocol_version: str = ""
+    pub ws_url: str = ""
+    pub detail: str = ""
+}
+
+priv fn format_ipv4_u32(v: u32) -> str {
+    let a = (v >> 24) & 0xffu32
+    let b = (v >> 16) & 0xffu32
+    let c = (v >> 8) & 0xffu32
+    let d = v & 0xffu32
+    "${a}.${b}.${c}.${d}"
+}
+
+/// Resolve `host` to an IPv4 socket address (handles literal IPv4, `localhost`, or system DNS).
+pub fn resolve_socket_addr(host: str, port: u16) -> Result<(std.sys.SocketAddr, str), str> needs { std.sys.Dns } {
+    let clean = host.trim()
+    match core.parse_ipv4_u32(clean) {
+        .Some(ip_u32) => {
+            let addr = std.sys.SocketAddr.V4 { ip: std.sys.Ipv4Addr { addr: ip_u32 }, port: port }
+            return .Ok((addr, format_ipv4_u32(ip_u32)))
+        }
+        .None => ()
+    }
+    let hosts = std.sys.Dns.resolve(clean) catch {
+        _ => return .Err("DNS resolution failed for '$clean'")
+    }
+    let addrs = std.sys.SocketAddr.from_dns(hosts, port) catch {
+        std.Malformed => return .Err("no valid IP address resolved for '$clean'")
+    }
+    if (addrs.is_empty()) {
+        return .Err("no IP address returned for '$clean'")
+    }
+    let first_addr = addrs.get_cloned(0) ?? return .Err("no IP address returned for '$clean'")
+    let first_ip = hosts.get_cloned(0) ?? clean.clone()
+    .Ok((first_addr, first_ip))
+}
+
+/// Perform a real TCP connect probe with timeout to measure reachability and RTT in milliseconds.
+pub fn probe_tcp(host: str, port: u16, timeout_ms: i64) -> ProbeResult needs { std.sys.Net, std.sys.Dns } {
+    let resolved = match resolve_socket_addr(host, port) {
+        .Ok(pair) => pair
+        .Err(msg) => return ProbeResult {
+            host: host.clone(),
+            port: port,
+            reachable: false,
+            latency_ms: 0u64,
+            resolved_ip: "",
+            detail: msg,
+        }
+    }
+    let (addr, ip_str) = resolved
+    let sec = timeout_ms / 1000i64
+    let rem_ms = timeout_ms % 1000i64
+    let ts = std.os.Timespec { sec: sec, nsec: rem_ms * 1000000i64 }
+    let t0 = std.perf.now_ns()
+    let fd = std.sys.Net.connect(addr, .Some(ts)) catch {
+        std.sys.IoError { .. } => {
+            let t1 = std.perf.now_ns()
+            let ms = if (t1 > t0) { (t1 - t0) / 1000000u64 } else { 0u64 }
+            return ProbeResult {
+                host: host.clone(),
+                port: port,
+                reachable: false,
+                latency_ms: ms,
+                resolved_ip: ip_str,
+                detail: "TCP connect refused or timed out",
+            }
+        }
+    }
+    let t1 = std.perf.now_ns()
+    let ms = if (t1 > t0) { (t1 - t0) / 1000000u64 } else { 0u64 }
+    std.sys.Net.close_quiet(move fd)
+    ProbeResult {
+        host: host.clone(),
+        port: port,
+        reachable: true,
+        latency_ms: ms,
+        resolved_ip: ip_str,
+        detail: "TCP handshake succeeded",
+    }
+}
+
+/// Probe a local browser CDP endpoint at `http://127.0.0.1:<port>/json/version`.
+pub fn probe_cdp(port: u16) -> CdpProbeResult needs { std.sys.Net } {
+    if (port == 0) {
+        return CdpProbeResult { port: 0u16, reachable: false, detail: "CDP port not configured" }
+    }
+    let addr = std.sys.SocketAddr.V4 { ip: std.sys.Ipv4Addr { addr: 0x7f00_0001u32 }, port: port }
+    let ts = std.os.Timespec { sec: 1i64, nsec: 0i64 }
+    let fd = std.sys.Net.connect(addr, .Some(ts)) catch {
+        std.sys.IoError { .. } => return CdpProbeResult { port: port, reachable: false, detail: "CDP port not listening" }
+    }
+    defer { std.sys.Net.close_quiet(move fd) }
+    let req = "GET /json/version HTTP/1.1\r\nHost: 127.0.0.1:$port\r\nConnection: close\r\n\r\n"
+    let req_bytes = std.bytes.of_str(req)
+    std.sys.Net.send(fd, req_bytes.view_of()) catch {
+        std.sys.IoError { .. } => return CdpProbeResult { port: port, reachable: false, detail: "failed to send CDP request" }
+    }
+    let buf = std.bytes.Bytes.new()
+    let total: u64 = 0
+    let chunk = std.bytes.Bytes.new()
+    let loops: u64 = 0
+    while (total < 16384u64 && loops < 16u64) {
+        chunk.clear()
+        let n = std.sys.Net.recv_upto(fd, mut chunk, 4096u64) catch {
+            std.sys.IoError { .. } => break
+        }
+        if (n == 0u64) { break }
+        buf.push_bytes(chunk.view_of())
+        total += n
+        loops += 1
+        let snap = buf.to_str() catch { std.Malformed => continue }
+        let sp = snap.find("\r\n\r\n") catch { std.NotFound => continue }
+        let tail = snap[(sp + 4)..snap.len()].clone().trim()
+        if (tail.starts_with("{") && tail.ends_with("}")) { break }
+    }
+    let text = buf.to_str() catch {
+        std.Malformed => return CdpProbeResult { port: port, reachable: false, detail: "CDP response was not valid UTF-8" }
+    }
+    let sep_pos = text.find("\r\n\r\n") catch { std.NotFound => text.len() }
+    let body = if (sep_pos < text.len()) { text[(sep_pos + 4)..text.len()].clone() } else { text.clone() }
+    if (!body.contains("{")) {
+        return CdpProbeResult { port: port, reachable: false, detail: "non-JSON response from CDP port" }
+    }
+    CdpProbeResult {
+        port: port,
+        reachable: true,
+        browser: core.json_field_str(body, "Browser") ?? "",
+        protocol_version: core.json_field_str(body, "Protocol-Version") ?? "",
+        ws_url: core.json_field_str(body, "webSocketDebuggerUrl") ?? "",
+        detail: "CDP ready",
+    }
+}

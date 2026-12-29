@@ -1,0 +1,11 @@
+Package {
+    name: "server"
+    version: "0.1.0"
+    deps: [
+        Dep { name: "core", caps: [] }
+        Dep { name: "store", caps: [.Fs] }
+        Dep { name: "runtime", caps: [.Fs, .Net, .Clock, .Process, .Stdio] }
+    ]
+    caps: [.Fs, .Net, .Clock, .Process, .Stdio]
+    test_caps: []
+}

@@ -1,0 +1,250 @@
+namespace runtime
+
+/// Host directories passed in from `std.sys.Env` so detection remains easy to inspect.
+pub struct HostPaths {
+    pub local_app_data: str = ""
+    pub program_files: str = ""
+    pub program_files_x86: str = ""
+    pub home: str = ""
+    pub custom_blood_browser: str = ""
+    pub custom_chrome: str = ""
+}
+
+priv fn first_existing(candidates: Vec<str>) -> Option<str> needs { std.sys.Fs } {
+    for path in candidates {
+        let p = path.trim()
+        if (p.is_empty()) { continue }
+        let ok = std.sys.Fs.exists(p) catch { std.sys.IoError { .. } => false }
+        if (ok) { return .Some(p) }
+    }
+    .None
+}
+
+/// Detect locally installed browser kernels (`blood-browser`, Chrome, Edge, Chromium).
+pub fn detect_engines(paths: HostPaths) -> Vec<core.EngineInfo> needs { std.sys.Fs } {
+    let bb_cands: Vec<str> = []
+    if (!paths.custom_blood_browser.is_empty()) { bb_cands.push(paths.custom_blood_browser.clone()) }
+    if (!paths.local_app_data.is_empty()) {
+        bb_cands.push(store.join_path(paths.local_app_data, "Programs/Blood Browser/blood-browser.exe"))
+        bb_cands.push(store.join_path(paths.local_app_data, "blood-browser/blood-browser.exe"))
+    }
+    if (!paths.home.is_empty()) {
+        bb_cands.push(store.join_path(paths.home, ".local/bin/blood-browser"))
+        bb_cands.push(store.join_path(paths.home, "blood-browser/target/release/blood-browser"))
+    }
+    bb_cands.push("/usr/local/bin/blood-browser")
+    bb_cands.push("/usr/bin/blood-browser")
+
+    let ch_cands: Vec<str> = []
+    if (!paths.custom_chrome.is_empty()) { ch_cands.push(paths.custom_chrome.clone()) }
+    if (!paths.program_files.is_empty()) {
+        ch_cands.push(store.join_path(paths.program_files, "Google/Chrome/Application/chrome.exe"))
+    }
+    if (!paths.program_files_x86.is_empty()) {
+        ch_cands.push(store.join_path(paths.program_files_x86, "Google/Chrome/Application/chrome.exe"))
+    }
+    if (!paths.local_app_data.is_empty()) {
+        ch_cands.push(store.join_path(paths.local_app_data, "Google/Chrome/Application/chrome.exe"))
+    }
+    ch_cands.push("/usr/bin/google-chrome")
+    ch_cands.push("/usr/bin/chromium")
+    ch_cands.push("/usr/bin/chromium-browser")
+    ch_cands.push("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")
+
+    let edge_cands: Vec<str> = []
+    if (!paths.program_files_x86.is_empty()) {
+        edge_cands.push(store.join_path(paths.program_files_x86, "Microsoft/Edge/Application/msedge.exe"))
+    }
+    if (!paths.program_files.is_empty()) {
+        edge_cands.push(store.join_path(paths.program_files, "Microsoft/Edge/Application/msedge.exe"))
+    }
+    edge_cands.push("/usr/bin/microsoft-edge")
+    edge_cands.push("/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge")
+
+    let engines: Vec<core.EngineInfo> = []
+
+    match first_existing(bb_cands) {
+        .Some(p) => engines.push(core.EngineInfo {
+            id: "blood-browser",
+            name: "Blood Browser",
+            path: p,
+            mode: "blood-browser",
+            available: true,
+            supports_cdp: true,
+            note: "Lightweight native Blood engine; launches via `serve --cdp`",
+        })
+        .None => engines.push(core.EngineInfo {
+            id: "blood-browser",
+            name: "Blood Browser",
+            path: "",
+            mode: "blood-browser",
+            available: false,
+            supports_cdp: true,
+            note: "Not detected (set BLOOD_BROWSER_PATH to override)",
+        })
+    }
+
+    match first_existing(ch_cands) {
+        .Some(p) => engines.push(core.EngineInfo {
+            id: "chrome",
+            name: "Google Chrome / Chromium",
+            path: p,
+            mode: "chromium",
+            available: true,
+            supports_cdp: true,
+            note: "Full isolated --user-data-dir + CDP + proxy + UA flags",
+        })
+        .None => engines.push(core.EngineInfo {
+            id: "chrome",
+            name: "Google Chrome / Chromium",
+            path: "",
+            mode: "chromium",
+            available: false,
+            supports_cdp: true,
+            note: "Not detected (set BLOODSKIN_CHROME_PATH to override)",
+        })
+    }
+
+    match first_existing(edge_cands) {
+        .Some(p) => engines.push(core.EngineInfo {
+            id: "edge",
+            name: "Microsoft Edge",
+            path: p,
+            mode: "chromium",
+            available: true,
+            supports_cdp: true,
+            note: "Full isolated --user-data-dir + CDP + proxy + UA flags",
+        })
+        .None => engines.push(core.EngineInfo {
+            id: "edge",
+            name: "Microsoft Edge",
+            path: "",
+            mode: "chromium",
+            available: false,
+            supports_cdp: true,
+            note: "Not detected",
+        })
+    }
+
+    engines
+}
+
+/// Resolve the preferred available `EngineInfo` for a profile's `kernel` field (`auto`, `blood-browser`, `chrome`, `edge`).
+pub fn pick_engine(engines: Vec<core.EngineInfo>, preferred: str) -> Option<core.EngineInfo> {
+    let want = core.lower_ascii(preferred.trim())
+    if (!want.is_empty() && want != "auto") {
+        for e in engines {
+            if (e.id == want && e.available) { return .Some(e.clone()) }
+        }
+    }
+    // Prefer Chrome for full interactive GUI profiles, then Edge, then Blood Browser.
+    let order = ["chrome", "edge", "blood-browser"]
+    for oid in order {
+        for e in engines {
+            if (e.id == oid && e.available) { return .Some(e.clone()) }
+        }
+    }
+    .None
+}
+
+/// Pure launch-argument builder for Chromium-family kernels or `blood-browser`.
+pub fn build_launch_plan(
+    profile: core.Profile,
+    proxy_opt: Option<core.ProxyConfig>,
+    engine: core.EngineInfo,
+    headless: bool,
+    start_url: str,
+) -> core.LaunchPlan {
+    let fp = profile.fingerprint
+    let args: Vec<str> = []
+    let note = ""
+
+    if (engine.mode == "blood-browser") {
+        let port = if (profile.cdp_port > 0) { profile.cdp_port } else { 9222u16 }
+        args.push("serve")
+        args.push("--cdp")
+        args.push("--port=$port")
+        args.push("--host=127.0.0.1")
+        args.push("--no-first-page")
+        if (!profile.user_data_dir.trim().is_empty()) {
+            args.push("--user-data-dir=${profile.user_data_dir}")
+        }
+        args.push("--window-size=${fp.screen_w},${fp.screen_h}")
+        if (!fp.user_agent.trim().is_empty()) {
+            args.push("--user-agent=${fp.user_agent}")
+        }
+        if (!fp.locale.trim().is_empty()) {
+            args.push("--lang=${fp.locale}")
+        }
+        match proxy_opt {
+            .Some(px) => {
+                let purl = core.format_proxy_url(px, false)
+                if (!purl.is_empty()) {
+                    args.push("--proxy-server=$purl")
+                }
+            }
+            .None => ()
+        }
+        note = "Native Blood Browser CDP server (isolated --user-data-dir, UA, lang, proxy). Note: Blood Browser Windows experimental build disables serve --cdp; use WSL/Linux for Blood Browser CDP or Chrome/Edge on Windows"
+        return core.LaunchPlan {
+            profile_id: profile.id.clone(),
+            kernel_id: engine.id.clone(),
+            executable: engine.path.clone(),
+            user_data_dir: profile.user_data_dir.clone(),
+            cdp_port: port,
+            args: args,
+            note: note,
+        }
+    }
+
+    if (!profile.user_data_dir.trim().is_empty()) {
+        args.push("--user-data-dir=${profile.user_data_dir}")
+    }
+    if (profile.cdp_port > 0) {
+        args.push("--remote-debugging-port=${profile.cdp_port}")
+        args.push("--remote-debugging-address=127.0.0.1")
+    }
+    args.push("--no-first-run")
+    args.push("--no-default-browser-check")
+    args.push("--disable-blink-features=AutomationControlled")
+    args.push("--disable-sync")
+    args.push("--window-size=${fp.screen_w},${fp.screen_h}")
+    if (!fp.user_agent.trim().is_empty()) {
+        args.push("--user-agent=${fp.user_agent}")
+    }
+    if (!fp.locale.trim().is_empty()) {
+        args.push("--lang=${fp.locale}")
+    }
+    if (!fp.webrtc_mode.trim().is_empty() && fp.webrtc_mode != "default") {
+        args.push("--force-webrtc-ip-handling-policy=${fp.webrtc_mode}")
+    }
+    match proxy_opt {
+        .Some(px) => {
+            let purl = core.format_proxy_url(px, false)
+            if (!purl.is_empty()) {
+                args.push("--proxy-server=$purl")
+            }
+            if (!px.username.is_empty()) {
+                note = "Proxy requires auth — Chrome/Edge does not accept user:pass in --proxy-server without an extension or local relay"
+            }
+        }
+        .None => ()
+    }
+    if (headless) {
+        args.push("--headless=new")
+        args.push("--disable-gpu")
+    }
+    let clean_url = start_url.trim()
+    if (!clean_url.is_empty() && core.is_valid_http_url(clean_url)) {
+        args.push(clean_url.clone())
+    }
+    core.LaunchPlan {
+        profile_id: profile.id.clone(),
+        kernel_id: engine.id.clone(),
+        executable: engine.path.clone(),
+        user_data_dir: profile.user_data_dir.clone(),
+        cdp_port: profile.cdp_port,
+        args: args,
+        note: if (note.is_empty()) { "Isolated Chromium kernel launch (no C++ binary patch applied)" } else { note },
+    }
+}

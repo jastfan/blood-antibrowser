@@ -1,0 +1,186 @@
+namespace core
+
+/// Coherent browser fingerprint specification for an isolated profile.
+@derive(std.Json)
+pub struct Fingerprint {
+    pub os: str = "windows"
+    pub arch: str = "x64"
+    pub platform: str = "Win32"
+    pub browser_brand: str = "Chrome"
+    pub browser_version: str = "136"
+    pub user_agent: str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/136.0.0.0 Safari/537.36"
+    pub screen_w: u64 = 1920
+    pub screen_h: u64 = 1080
+    pub device_scale: u64 = 1
+    pub hardware_concurrency: u64 = 8
+    pub device_memory_gb: u64 = 8
+    pub webgl_vendor: str = "Google Inc. (NVIDIA)"
+    pub webgl_renderer: str = "ANGLE (NVIDIA, NVIDIA GeForce RTX 3060 Direct3D11 vs_5_0 ps_5_0, D3D11)"
+    pub timezone: str = "America/New_York"
+    pub locale: str = "en-US"
+    pub languages: str = "en-US,en"
+    pub canvas_seed: u64 = 104729
+    pub audio_seed: u64 = 130363
+    pub webrtc_mode: str = "disable_non_proxied_udp"
+    pub do_not_track: bool = false
+    pub seed: u64 = 42
+}
+
+/// Proxy endpoint configuration attached to one or more profiles.
+@derive(std.Json)
+pub struct ProxyConfig {
+    pub id: str = ""
+    pub label: str = ""
+    pub scheme: str = "http"
+    pub host: str = ""
+    pub port: u16 = 0
+    pub username: str = ""
+    pub password: str = ""
+    pub country: str = ""
+    pub timezone: str = ""
+    pub locale: str = ""
+    pub status: str = "untested"
+    pub latency_ms: u64 = 0
+}
+
+/// Serialized cookie record compatible with Netscape and JSON import/export.
+@derive(std.Json)
+pub struct CookieEntry {
+    pub name: str = ""
+    pub value: str = ""
+    pub domain: str = ""
+    pub path: str = "/"
+    pub secure: bool = true
+    pub http_only: bool = false
+    pub same_site: str = "Lax"
+    pub expires: i64 = 0
+}
+
+/// Profile bookmark entry.
+@derive(std.Json)
+pub struct Bookmark {
+    pub title: str = ""
+    pub url: str = ""
+    pub folder: str = "Default"
+}
+
+/// RFC 6238 TOTP 2FA account bound to a browser profile.
+@derive(std.Json)
+pub struct TotpAccount {
+    pub label: str = ""
+    pub issuer: str = ""
+    pub secret_b32: str = ""
+    pub digits: u64 = 6
+    pub period: u64 = 30
+}
+
+/// Scheduled warmup / maintenance task metadata.
+@derive(std.Json)
+pub struct ScheduleTask {
+    pub id: str = ""
+    pub name: str = ""
+    pub profile_id: str = ""
+    pub action: str = "warmup"
+    pub cron: str = "0 9 * * *"
+    pub enabled: bool = true
+    pub last_run_s: i64 = 0
+}
+
+/// Isolated browser profile record stored in the local vault.
+@derive(std.Json)
+pub struct Profile {
+    pub id: str = ""
+    pub name: str = ""
+    pub group: str = "default"
+    pub tags: Vec<str> = []
+    pub notes: str = ""
+    pub kernel: str = "auto"
+    pub user_data_dir: str = ""
+    pub cdp_port: u16 = 0
+    pub proxy_id: str = ""
+    pub fingerprint: Fingerprint = Fingerprint {}
+    pub cookies: Vec<CookieEntry> = []
+    pub bookmarks: Vec<Bookmark> = []
+    pub totp: Vec<TotpAccount> = []
+    pub warmup_urls: Vec<str> = []
+    pub last_launched_s: i64 = 0
+    pub status: str = "stopped"
+    pub pid: u64 = 0
+}
+
+/// Top-level local vault persisted to `vault.json`.
+@derive(std.Json)
+pub struct Vault {
+    pub version: u64 = 1
+    pub profiles: Vec<Profile> = []
+    pub proxies: Vec<ProxyConfig> = []
+    pub groups: Vec<str> = ["default"]
+    pub schedules: Vec<ScheduleTask> = []
+}
+
+/// Detected browser kernel installed on the host machine.
+@derive(std.Json)
+pub struct EngineInfo {
+    pub id: str = ""
+    pub name: str = ""
+    pub path: str = ""
+    pub mode: str = "chromium"
+    pub available: bool = false
+    pub supports_cdp: bool = true
+    pub note: str = ""
+}
+
+/// Resolved command-line plan for launching an isolated browser profile.
+@derive(std.Json)
+pub struct LaunchPlan {
+    pub profile_id: str = ""
+    pub kernel_id: str = ""
+    pub executable: str = ""
+    pub user_data_dir: str = ""
+    pub cdp_port: u16 = 0
+    pub args: Vec<str> = []
+    pub note: str = ""
+}
+
+/// Result of verifying fingerprint and configuration coherence.
+@derive(std.Json)
+pub struct CoherenceReport {
+    pub profile_id: str = ""
+    pub coherent: bool = true
+    pub score: u64 = 100
+    pub issues: Vec<str> = []
+    pub warnings: Vec<str> = []
+}
+
+/// Country-to-timezone/locale alignment hint.
+@derive(std.Json)
+pub struct GeoHint {
+    pub country: str = ""
+    pub timezone: str = ""
+    pub locale: str = ""
+    pub languages: str = ""
+}
+
+/// Computed RFC 6238 TOTP token with remaining lifetime.
+@derive(std.Json)
+pub struct TotpCode {
+    pub label: str = ""
+    pub issuer: str = ""
+    pub code: str = ""
+    pub remaining_s: u64 = 30
+    pub period: u64 = 30
+    pub digits: u64 = 6
+}
+
+/// Summary counts returned by `/api/stats` and CLI.
+@derive(Copy, std.Json)
+pub struct VaultStats {
+    pub profiles: u64 = 0
+    pub running: u64 = 0
+    pub proxies: u64 = 0
+    pub groups: u64 = 0
+    pub cookies: u64 = 0
+    pub totp_accounts: u64 = 0
+    pub schedules: u64 = 0
+    pub coherent_profiles: u64 = 0
+}

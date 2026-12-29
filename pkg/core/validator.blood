@@ -1,0 +1,233 @@
+namespace core
+
+/// Validation finding for a vault, profile, proxy, or cookie check.
+@derive(std.Json)
+pub struct Diagnostic {
+    pub level: str = "error"
+    pub code: str = ""
+    pub message: str = ""
+}
+
+/// Validate a proxy record.
+pub fn validate_proxy(px: ProxyConfig) -> Vec<Diagnostic> {
+    let diags: Vec<Diagnostic> = []
+    if (px.id.trim().is_empty()) {
+        diags.push(Diagnostic { level: "error", code: "proxy.id", message: "Proxy id is empty" })
+    }
+    if (px.host.trim().is_empty() || has_control_chars(px.host)) {
+        diags.push(Diagnostic { level: "error", code: "proxy.host", message: "Proxy '${px.id}' has invalid host" })
+    }
+    if (px.port == 0) {
+        diags.push(Diagnostic { level: "error", code: "proxy.port", message: "Proxy '${px.id}' has port 0" })
+    }
+    if (px.scheme != "http" && px.scheme != "https" && px.scheme != "socks5" && px.scheme != "socks4") {
+        diags.push(Diagnostic { level: "error", code: "proxy.scheme", message: "Proxy '${px.id}' has unsupported scheme '${px.scheme}'" })
+    }
+    diags
+}
+
+/// Validate a single profile record.
+pub fn validate_profile(profile: Profile) -> Vec<Diagnostic> {
+    let diags: Vec<Diagnostic> = []
+    if (profile.id.trim().is_empty()) {
+        diags.push(Diagnostic { level: "error", code: "profile.id", message: "Profile id is empty" })
+    }
+    if (profile.name.trim().is_empty()) {
+        diags.push(Diagnostic { level: "error", code: "profile.name", message: "Profile '${profile.id}' has empty name" })
+    }
+    let report = check_coherence(profile)
+    for iss in report.issues {
+        diags.push(Diagnostic { level: "error", code: "profile.coherence", message: "${profile.id}: $iss" })
+    }
+    for warn in report.warnings {
+        diags.push(Diagnostic { level: "warning", code: "profile.warning", message: "${profile.id}: $warn" })
+    }
+    for acct in profile.totp {
+        if (!is_valid_totp_secret(acct.secret_b32)) {
+            diags.push(Diagnostic { level: "error", code: "profile.totp", message: "${profile.id}: invalid Base32 TOTP secret for '${acct.label}'" })
+        }
+    }
+    for ck in profile.cookies {
+        if (ck.name.trim().is_empty() || ck.domain.trim().is_empty()) {
+            diags.push(Diagnostic { level: "warning", code: "profile.cookie", message: "${profile.id}: cookie missing name or domain" })
+        }
+    }
+    diags
+}
+
+/// Validate an entire vault for duplicate IDs, dangling proxy references, and fingerprint coherence.
+pub fn validate_vault(vault: Vault, key: std.crypto.SipKey) -> Vec<Diagnostic> {
+    let diags: Vec<Diagnostic> = []
+    let proxy_ids: std.SecureMap<str, bool> = std.SecureMap.with_key(key)
+    for px in vault.proxies {
+        if (proxy_ids.contains_str(px.id)) {
+            diags.push(Diagnostic { level: "error", code: "proxy.duplicate", message: "Duplicate proxy id '${px.id}'" })
+        } else {
+            proxy_ids.insert(px.id.clone(), true)
+        }
+        let pd = validate_proxy(px)
+        for d in pd { diags.push(d.clone()) }
+    }
+    let prof_ids: std.SecureMap<str, bool> = std.SecureMap.with_key(key)
+    for p in vault.profiles {
+        if (prof_ids.contains_str(p.id)) {
+            diags.push(Diagnostic { level: "error", code: "profile.duplicate", message: "Duplicate profile id '${p.id}'" })
+        } else {
+            prof_ids.insert(p.id.clone(), true)
+        }
+        if (!p.proxy_id.is_empty() && !proxy_ids.contains_str(p.proxy_id)) {
+            diags.push(Diagnostic { level: "error", code: "profile.proxy_missing", message: "Profile '${p.id}' references missing proxy '${p.proxy_id}'" })
+        }
+        let fd = validate_profile(p)
+        for d in fd { diags.push(d.clone()) }
+    }
+    diags
+}
+
+/// Count diagnostics with `level == "error"`.
+pub fn count_errors(diags: Vec<Diagnostic>) -> u64 {
+    let n: u64 = 0
+    for d in diags {
+        if (d.level == "error") { n += 1 }
+    }
+    n
+}
+
+/// Find a profile index in `vault.profiles` by id.
+pub fn find_profile_index(vault: Vault, id: str) -> Option<u64> {
+    let i: u64 = 0
+    while (i < vault.profiles.len()) {
+        match vault.profiles.get_view(i) {
+            .Some(p) => {
+                if (p.id == id) { return .Some(i) }
+            }
+            .None => ()
+        }
+        i += 1
+    }
+    .None
+}
+
+/// Find a proxy index in `vault.proxies` by id.
+pub fn find_proxy_index(vault: Vault, id: str) -> Option<u64> {
+    let i: u64 = 0
+    while (i < vault.proxies.len()) {
+        match vault.proxies.get_view(i) {
+            .Some(px) => {
+                if (px.id == id) { return .Some(i) }
+            }
+            .None => ()
+        }
+        i += 1
+    }
+    .None
+}
+
+/// Compute next free CDP debugging port starting from `9222`.
+pub fn next_cdp_port(vault: Vault) -> u16 {
+    let max_p: u64 = 9221
+    for p in vault.profiles {
+        if (p.cdp_port.to_u64() > max_p) { max_p = p.cdp_port.to_u64() }
+    }
+    let next = max_p + 1
+    if (next > 65000) { 9222u16 } else { next.to_u16() }
+}
+
+/// Compute summary statistics across a vault.
+pub fn compute_stats(vault: Vault) -> VaultStats {
+    let running: u64 = 0
+    let cookies: u64 = 0
+    let totp_n: u64 = 0
+    let coherent: u64 = 0
+    for p in vault.profiles {
+        if (p.status == "running") { running += 1 }
+        cookies += p.cookies.len()
+        totp_n += p.totp.len()
+        if (check_coherence(p).coherent) { coherent += 1 }
+    }
+    VaultStats {
+        profiles: vault.profiles.len(),
+        running: running,
+        proxies: vault.proxies.len(),
+        groups: vault.groups.len(),
+        cookies: cookies,
+        totp_accounts: totp_n,
+        schedules: vault.schedules.len(),
+        coherent_profiles: coherent,
+    }
+}
+
+/// Return profiles matching optional group and tag filters.
+pub fn filter_profiles(vault: Vault, group_filter: str, tag_filter: str) -> Vec<Profile> {
+    let gf = lower_ascii(group_filter.trim())
+    let tf = lower_ascii(tag_filter.trim())
+    let out: Vec<Profile> = []
+    for p in vault.profiles {
+        let g_ok = gf.is_empty() || lower_ascii(p.group) == gf
+        let t_ok = tf.is_empty()
+        if (!t_ok) {
+            for t in p.tags {
+                if (lower_ascii(t) == tf) { t_ok = true }
+            }
+        }
+        if (g_ok && t_ok) { out.push(p.clone()) }
+    }
+    out
+}
+
+/// Serialize cookies in standard Netscape `cookies.txt` TSV format.
+pub fn cookies_to_netscape(cookies: Vec<CookieEntry>) -> str {
+    let out = std.bytes.Bytes.new()
+    out.push_str("# Netscape HTTP Cookie File\n# Exported by BloodSkin 0.1.0\n\n")
+    for ck in cookies {
+        let dom = ck.domain.trim()
+        let sub = if (dom.starts_with(".")) { "TRUE" } else { "FALSE" }
+        let sec = if (ck.secure) { "TRUE" } else { "FALSE" }
+        let path = if (ck.path.is_empty()) { "/" } else { ck.path.clone() }
+        out.push_str(dom)
+        out.push_byte(9u8)
+        out.push_str(sub)
+        out.push_byte(9u8)
+        out.push_str(path)
+        out.push_byte(9u8)
+        out.push_str(sec)
+        out.push_byte(9u8)
+        out.push_i64(ck.expires)
+        out.push_byte(9u8)
+        out.push_str(ck.name)
+        out.push_byte(9u8)
+        out.push_str(ck.value)
+        out.push_byte(10u8)
+    }
+    out.to_str() catch { std.Malformed => "# BloodSkin: UTF-8 encoding error in cookie value\n" }
+}
+
+/// Parse Netscape `cookies.txt` TSV lines into `CookieEntry` items.
+pub fn parse_netscape_cookies(text: str) -> Vec<CookieEntry> {
+    let out: Vec<CookieEntry> = []
+    let lines = text.split("\n")
+    for raw in lines {
+        let line = raw.trim()
+        if (line.is_empty() || line.starts_with("#")) { continue }
+        let cols = line.split("\t")
+        if (cols.len() < 7) { continue }
+        let dom = cols.get_cloned(0) ?? ""
+        let path = cols.get_cloned(2) ?? "/"
+        let sec_s = upper_ascii(cols.get_cloned(3) ?? "FALSE")
+        let exp_s = cols.get_cloned(4) ?? "0"
+        let name = cols.get_cloned(5) ?? ""
+        let val = cols.get_cloned(6) ?? ""
+        if (name.is_empty() || dom.is_empty()) { continue }
+        out.push(CookieEntry {
+            name: name,
+            value: val,
+            domain: dom,
+            path: path,
+            secure: sec_s == "TRUE",
+            http_only: false,
+            same_site: "Lax",
+            expires: parse_i64_opt(exp_s) ?? 0i64,
+        })
+    }
+    out
+}

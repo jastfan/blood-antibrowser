@@ -1,0 +1,14 @@
+*.exe
+*.obj
+*.pdb
+*.lib
+*.o
+.blood/
+bloodskin-vault/
+scratch/
+tmp/
+target/
+__pycache__/
+*.pyc
+.DS_Store
+Thumbs.db

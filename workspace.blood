@@ -1,0 +1,10 @@
+Workspace {
+    members: [
+        "pkg/core"
+        "pkg/store"
+        "pkg/runtime"
+        "pkg/server"
+        "apps/bloodskin"
+    ]
+    toolchain: "0.0.25"
+}

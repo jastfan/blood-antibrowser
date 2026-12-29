@@ -1,0 +1,246 @@
+namespace server
+
+/// Render the self-contained dark obsidian BloodSkin Console UI served at `/__ui`.
+pub fn render_ui_html(port: u16) -> str {
+    let p_str = std.text.show(port.to_u64())
+    """
+    <!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>BloodSkin Console</title>
+<style>
+:root{--bg:#0b0d11;--panel:#12161d;--panel2:#181d27;--border:#262d3b;--text:#eef2f7;--muted:#8d99ae;--red:#dc1f3a;--red2:#ff3b57;--ok:#22c55e;--warn:#f59e0b;--mono:ui-monospace,SFMono-Regular,Consolas,monospace;--sans:system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+*{box-sizing:border-box}
+body{margin:0;background:radial-gradient(circle at 88% -8%,rgba(220,31,58,.14),transparent 36%),var(--bg);color:var(--text);font-family:var(--sans);font-size:14px;line-height:1.45}
+.top{display:flex;align-items:center;justify-content:space-between;padding:16px 28px;border-bottom:1px solid var(--border);background:rgba(11,13,17,.9);backdrop-filter:blur(8px);position:sticky;top:0;z-index:10}
+.brand{display:flex;align-items:center;gap:12px}
+.drop{width:24px;height:28px;fill:var(--red)}
+.word{font-weight:900;letter-spacing:.08em;font-size:19px}
+.word span{color:var(--red)}
+.tag{font-family:var(--mono);font-size:11px;color:var(--muted);border:1px solid var(--border);padding:3px 8px;border-radius:999px;background:var(--panel)}
+.actions{display:flex;gap:8px;flex-wrap:wrap}
+button,.btn{background:var(--panel2);color:var(--text);border:1px solid var(--border);padding:8px 13px;border-radius:8px;font-weight:600;font-size:12px;cursor:pointer;transition:.15s}
+button:hover{border-color:#3f4a5f;background:#1f2633}
+.primary{background:var(--red);border-color:var(--red);color:#fff}
+.primary:hover{background:var(--red2);border-color:var(--red2)}
+.ghost{background:transparent}
+.wrap{max-width:1280px;margin:0 auto;padding:24px 28px 60px}
+.kpis{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:12px;margin-bottom:20px}
+.kpi{background:var(--panel);border:1px solid var(--border);border-radius:12px;padding:14px 16px}
+.kpi .lbl{font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted)}
+.kpi .val{font-size:26px;font-weight:800;margin-top:4px;font-family:var(--mono)}
+.kpi.accent{border-color:rgba(220,31,58,.45)}
+.engines{display:flex;gap:10px;flex-wrap:wrap;margin-bottom:22px;align-items:center}
+.eng{display:flex;align-items:center;gap:8px;padding:6px 12px;border-radius:999px;background:var(--panel);border:1px solid var(--border);font-size:12px;font-family:var(--mono)}
+.dot{width:8px;height:8px;border-radius:50%;background:#4b5563}
+.dot.on{background:var(--ok);box-shadow:0 0 8px var(--ok)}
+.sec-h{display:flex;justify-content:space-between;align-items:center;margin:18px 0 12px}
+.sec-h h2{margin:0;font-size:15px;letter-spacing:.02em}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(360px,1fr));gap:16px}
+.card{background:linear-gradient(180deg,var(--panel),#0f131a);border:1px solid var(--border);border-radius:14px;padding:16px;display:flex;flex-direction:column;gap:12px;min-width:0;overflow:hidden}
+.card-h{display:flex;justify-content:space-between;align-items:flex-start;gap:10px}
+.pname{font-weight:800;font-size:16px}
+.pid{font-family:var(--mono);font-size:11px;color:var(--muted)}
+.badge{font-family:var(--mono);font-size:10px;font-weight:700;padding:3px 8px;border-radius:999px;text-transform:uppercase;letter-spacing:.04em}
+.b-ok{background:rgba(34,197,94,.14);color:#4ade80;border:1px solid rgba(34,197,94,.3)}
+.b-stop{background:rgba(148,163,184,.12);color:#cbd5e1;border:1px solid rgba(148,163,184,.25)}
+.b-run{background:rgba(220,31,58,.18);color:#ff6b81;border:1px solid rgba(220,31,58,.45)}
+.meta{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px;font-size:12px}
+.kv{background:var(--panel2);border:1px solid #202735;border-radius:8px;padding:7px 9px;min-width:0;overflow:hidden}
+.kv .k{color:var(--muted);font-size:10px;text-transform:uppercase;letter-spacing:.05em}
+.kv .v{font-family:var(--mono);font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:2px;max-width:100%}
+.ua{font-family:var(--mono);font-size:10.5px;color:#9aa7bd;background:#0a0d13;border:1px solid #1e2431;border-radius:8px;padding:8px;word-break:break-all}
+.totp{display:flex;align-items:center;justify-content:space-between;background:rgba(220,31,58,.08);border:1px solid rgba(220,31,58,.32);border-radius:8px;padding:8px 10px;font-family:var(--mono)}
+.totp .code{font-size:16px;font-weight:800;letter-spacing:.14em;color:#fff}
+.cfoot{display:flex;gap:6px;flex-wrap:wrap;margin-top:2px}
+.cfoot button{flex:1;min-width:74px;padding:7px 8px;font-size:11px}
+.panel-box{background:var(--panel);border:1px solid var(--border);border-radius:14px;padding:16px;margin-top:22px}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:end}
+.field{display:flex;flex-direction:column;gap:4px;flex:1;min-width:150px}
+.field label{font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:.05em}
+input,select{background:#0a0d13;border:1px solid var(--border);color:var(--text);padding:8px 10px;border-radius:8px;font-family:var(--mono);font-size:12px}
+.tbl{width:100%;border-collapse:collapse;margin-top:12px;font-size:12px;font-family:var(--mono)}
+.tbl th,.tbl td{text-align:left;padding:8px 10px;border-bottom:1px solid #1e2430}
+.tbl th{color:var(--muted);font-weight:600;font-size:11px;text-transform:uppercase}
+.modal-bg{position:fixed;inset:0;background:rgba(0,0,0,.72);display:none;align-items:center;justify-content:center;padding:20px;z-index:50}
+.modal-bg.open{display:flex}
+.modal{background:var(--panel);border:1px solid var(--border);border-radius:14px;max-width:680px;width:100%;padding:20px;max-height:85vh;overflow:auto}
+pre{background:#090b10;border:1px solid #1e2430;border-radius:8px;padding:12px;font-family:var(--mono);font-size:11.5px;overflow:auto;white-space:pre-wrap;color:#d6deeb}
+.note{font-size:11.5px;color:var(--muted);margin-top:16px;border-left:3px solid var(--red);padding-left:10px}
+@media(max-width:860px){.kpis{grid-template-columns:repeat(2,1fr)}}
+</style>
+</head>
+<body>
+<header class="top">
+  <div class="brand">
+    <svg class="drop" viewBox="0 0 120 150"><path d="M60 8 Q68 -2 74 12 L106 72 A50 50 0 1 1 14 72 Z"/></svg>
+    <div class="word">BLOOD<span>SKIN</span></div>
+    <span class="tag">v0.1.0 &middot; 127.0.0.1:${p_str}</span>
+  </div>
+  <div class="actions">
+    <button onclick="openCreate()">+ New Profile</button>
+    <button onclick="refreshAll()">Refresh</button>
+    <button class="primary" onclick="saveVault()">Save Vault</button>
+  </div>
+</header>
+<main class="wrap">
+  <section class="kpis" id="kpis">
+    <div class="kpi accent"><div class="lbl">Profiles</div><div class="val" id="k-profiles">-</div></div>
+    <div class="kpi"><div class="lbl">Running</div><div class="val" id="k-running">-</div></div>
+    <div class="kpi"><div class="lbl">Coherent</div><div class="val" id="k-coherent">-</div></div>
+    <div class="kpi"><div class="lbl">Proxies</div><div class="val" id="k-proxies">-</div></div>
+    <div class="kpi"><div class="lbl">TOTP / Cookies</div><div class="val" id="k-creds">-</div></div>
+  </section>
+  <section class="engines" id="engines"></section>
+  <div class="sec-h">
+    <h2>Isolated Browser Profiles</h2>
+    <span class="tag" id="status-msg">Local control plane &middot; zero cloud</span>
+  </div>
+  <section class="grid" id="profiles"></section>
+
+  <section class="panel-box">
+    <div class="sec-h" style="margin-top:0">
+      <h2>Proxy Pool &amp; Live TCP Probe</h2>
+      <span class="tag">HTTP / SOCKS5 &middot; Geo-Align</span>
+    </div>
+    <div class="row">
+      <div class="field" style="flex:2.5"><label>Proxy String</label><input id="px-raw" placeholder="http://user:pass@127.0.0.1:8080 or host:port:user:pass"></div>
+      <div class="field" style="max-width:120px"><label>Country</label><input id="px-cc" placeholder="US / DE / JP"></div>
+      <button onclick="addProxy()">Add Proxy</button>
+      <button onclick="probeRawProxy()">TCP Test</button>
+    </div>
+    <table class="tbl" id="px-table"><thead><tr><th>ID</th><th>Endpoint</th><th>Country / Geo</th><th>Status</th><th>Action</th></tr></thead><tbody></tbody></table>
+  </section>
+
+  <div class="note">
+    <strong>Honest architecture note:</strong> BloodSkin is a pure Blood 0.0.25 local control plane (profiles, coherent fingerprints, proxies, cookies, RFC 6238 TOTP 2FA, REST API, MCP server, launcher). It launches real locally installed kernels (Blood Browser, Chrome, Edge) with isolated <code>--user-data-dir</code> and CDP ports &mdash; it does <strong>not</strong> compile a patched Chromium C++ fork.
+  </div>
+</main>
+
+<div class="modal-bg" id="create-modal">
+  <div class="modal">
+    <div class="sec-h" style="margin-top:0"><h2>Create Isolated Profile</h2><button class="ghost" onclick="closeModal('create-modal')">Close</button></div>
+    <div class="row" style="margin-bottom:10px">
+      <div class="field"><label>Name</label><input id="c-name" placeholder="US Storefront 01"></div>
+      <div class="field"><label>Group</label><input id="c-group" value="research"></div>
+    </div>
+    <div class="row" style="margin-bottom:10px">
+      <div class="field"><label>OS Persona</label><select id="c-os"><option value="windows">Windows x64</option><option value="macos">macOS arm64</option><option value="linux">Linux x86_64</option></select></div>
+      <div class="field"><label>Browser Kernel</label><select id="c-kernel"><option value="auto">Auto</option><option value="chrome">Chrome</option><option value="edge">Edge</option><option value="blood-browser">Blood Browser</option></select></div>
+    </div>
+    <div class="row" style="margin-bottom:10px">
+      <div class="field"><label>Locale</label><input id="c-loc" value="en-US"></div>
+      <div class="field"><label>Timezone</label><input id="c-tz" value="America/New_York"></div>
+    </div>
+    <div class="row" style="margin-bottom:14px">
+      <div class="field"><label>Optional TOTP Secret (Base32)</label><input id="c-totp" placeholder="JBSWY3DPEHPK3PXP"></div>
+    </div>
+    <button class="primary" onclick="createProfile()">Create Coherent Profile</button>
+  </div>
+</div>
+
+<div class="modal-bg" id="info-modal">
+  <div class="modal">
+    <div class="sec-h" style="margin-top:0"><h2 id="info-title">Details</h2><button class="ghost" onclick="closeModal('info-modal')">Close</button></div>
+    <pre id="info-body"></pre>
+  </div>
+</div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+function msg(t){ $('status-msg').textContent = t; }
+function openModal(id){ $(id).classList.add('open'); }
+function closeModal(id){ $(id).classList.remove('open'); }
+function openCreate(){ openModal('create-modal'); }
+function showInfo(title, obj){ $('info-title').textContent = title; $('info-body').textContent = typeof obj === 'string' ? obj : JSON.stringify(obj, null, 2); openModal('info-modal'); }
+async function api(path, opts){ const r = await fetch(path, opts); return r.json(); }
+function esc(s){ return String(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
+
+async function refreshAll(){
+  const [stats, engines, profiles, proxies] = await Promise.all([
+    api('/api/stats'), api('/api/engines'), api('/api/profiles'), api('/api/proxies')
+  ]);
+  $('k-profiles').textContent = stats.profiles;
+  $('k-running').textContent = stats.running;
+  $('k-coherent').textContent = stats.coherent_profiles + '/' + stats.profiles;
+  $('k-proxies').textContent = stats.proxies;
+  $('k-creds').textContent = stats.totp_accounts + ' / ' + stats.cookies;
+  $('engines').innerHTML = engines.map(e =>
+    '<div class="eng"><span class="dot ' + (e.available?'on':'') + '"></span>' + esc(e.name) + ' <span style="color:var(--muted)">(' + (e.available?'ready':'missing') + ')</span></div>'
+  ).join('');
+  const cards = await Promise.all(profiles.map(async (p) => {
+    const [rep, totp] = await Promise.all([api('/api/profiles/' + encodeURIComponent(p.id) + '/verify'), api('/api/profiles/' + encodeURIComponent(p.id) + '/totp')]);
+    const fp = p.fingerprint || {};
+    const tHtml = totp.length ? totp.map(t => '<div class="totp"><div><div style="font-size:10px;color:var(--muted)">' + esc(t.issuer||t.label) + '</div><div class="code">' + esc(t.code) + '</div></div><div style="font-size:11px;color:#ff8a9b">' + t.remaining_s + 's</div></div>').join('') : '';
+    const stateCls = p.status === 'running' ? 'b-run' : (rep.coherent ? 'b-ok' : 'b-stop');
+    const stateLbl = p.status === 'running' ? 'RUN PID ' + p.pid : (rep.coherent ? 'COHERENT ' + rep.score : 'CHECK');
+    return '<article class="card">' +
+      '<div class="card-h"><div><div class="pname">' + esc(p.name) + '</div><div class="pid">' + esc(p.id) + ' &middot; ' + esc(p.group) + ' &middot; CDP :' + p.cdp_port + '</div></div><span class="badge ' + stateCls + '">' + esc(stateLbl) + '</span></div>' +
+      '<div class="meta">' +
+        '<div class="kv"><div class="k">OS / Platform</div><div class="v">' + esc(fp.os + ' / ' + fp.platform) + '</div></div>' +
+        '<div class="kv"><div class="k">Kernel / Screen</div><div class="v">' + esc(p.kernel + ' / ' + fp.screen_w + 'x' + fp.screen_h) + '</div></div>' +
+        '<div class="kv"><div class="k">Timezone / Locale</div><div class="v">' + esc(fp.timezone + ' / ' + fp.locale) + '</div></div>' +
+        '<div class="kv"><div class="k">WebGL GPU</div><div class="v" title="' + esc(fp.webgl_renderer) + '">' + esc(fp.webgl_renderer) + '</div></div>' +
+      '</div>' +
+      '<div class="ua">' + esc(fp.user_agent) + '</div>' +
+      tHtml +
+      '<div class="cfoot">' +
+        '<button data-act="verify" data-id="' + esc(p.id) + '">Verify</button>' +
+        '<button data-act="args" data-id="' + esc(p.id) + '">Args</button>' +
+        '<button data-act="reset" data-id="' + esc(p.id) + '">Reset FP</button>' +
+        (p.status === 'running'
+          ? '<button class="primary" data-act="stop" data-id="' + esc(p.id) + '">Stop</button>'
+          : '<button class="primary" data-act="launch" data-id="' + esc(p.id) + '">Launch</button>') +
+      '</div></article>';
+  }));
+  $('profiles').innerHTML = cards.join('');
+  $('px-table').querySelector('tbody').innerHTML = proxies.map(px =>
+    '<tr><td>' + esc(px.id) + '</td><td>' + esc(px.scheme + '://' + px.host + ':' + px.port) + '</td><td>' + esc((px.country||'-') + ' ' + (px.timezone||'')) + '</td><td>' + esc(px.status + (px.latency_ms ? ' ('+px.latency_ms+'ms)' : '')) + '</td><td><button data-act="testpx" data-id="' + esc(px.id) + '">Test</button></td></tr>'
+  ).join('');
+}
+document.addEventListener('click', (ev) => {
+  const btn = ev.target && ev.target.closest ? ev.target.closest('button[data-act]') : null;
+  if (!btn) return;
+  const act = btn.getAttribute('data-act');
+  const id = btn.getAttribute('data-id');
+  if (act === 'verify') verifyP(id);
+  else if (act === 'args') argsP(id);
+  else if (act === 'reset') resetP(id);
+  else if (act === 'launch') launchP(id);
+  else if (act === 'stop') stopP(id);
+  else if (act === 'testpx') testPx(id);
+});
+async function verifyP(id){ showInfo('Coherence Report: ' + id, await api('/api/profiles/' + encodeURIComponent(id) + '/verify')); }
+async function argsP(id){ showInfo('Launch Plan: ' + id, await api('/api/profiles/' + encodeURIComponent(id) + '/launch-args')); }
+async function resetP(id){ await api('/api/profiles/' + encodeURIComponent(id) + '/reset-fingerprint', {method:'POST'}); msg('Fingerprint rotated: ' + id); refreshAll(); }
+async function launchP(id){ const r = await api('/api/profiles/' + encodeURIComponent(id) + '/launch', {method:'POST', headers:{'Content-Type':'application/json'}, body:'{"headless":false}'}); showInfo('Launch Result', r); refreshAll(); }
+async function stopP(id){ await api('/api/profiles/' + encodeURIComponent(id) + '/stop', {method:'POST'}); msg('Stopped: ' + id); refreshAll(); }
+async function createProfile(){
+  const body = { name:$('c-name').value, group:$('c-group').value, os:$('c-os').value, kernel:$('c-kernel').value, locale:$('c-loc').value, timezone:$('c-tz').value, totp_secret:$('c-totp').value };
+  const r = await api('/api/profiles', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)});
+  if(r.error){ showInfo('Error', r); return; }
+  closeModal('create-modal'); $('c-name').value=''; $('c-totp').value=''; msg('Created ' + r.id); refreshAll();
+}
+async function addProxy(){
+  const r = await api('/api/proxies', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({proxy:$('px-raw').value, country:$('px-cc').value})});
+  if(r.error){ showInfo('Error', r); return; }
+  $('px-raw').value=''; msg('Saved proxy ' + r.id); refreshAll();
+}
+async function probeRawProxy(){
+  const r = await api('/api/proxies/test', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({proxy:$('px-raw').value})});
+  showInfo('TCP Proxy Probe', r);
+}
+async function testPx(id){
+  const r = await api('/api/proxies/test', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({id})});
+  showInfo('TCP Proxy Probe: ' + id, r); refreshAll();
+}
+async function saveVault(){ await api('/api/save', {method:'POST'}); msg('Saved vault.json'); }
+refreshAll();
+setInterval(refreshAll, 15000);
+</script>
+</body>
+</html>
+"""
+}

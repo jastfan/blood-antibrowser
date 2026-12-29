@@ -1,0 +1,33 @@
+namespace server
+
+test "http parser extracts method path query and body" {
+    let raw = "POST /api/profiles?group=research&tag=win%2011 HTTP/1.1\r\nHost: 127.0.0.1:8787\r\nContent-Length: 15\r\n\r\n{\"name\":\"Demo\"}"
+    let req = parse_http_request(raw) ?? HttpRequest { method: "", target: "", path: "", query: "", body: "" }
+    assert req.method == "POST"
+    assert req.path == "/api/profiles"
+    assert (query_param(req.query, "group") ?? "") == "research"
+    assert (query_param(req.query, "tag") ?? "") == "win 11"
+    assert req.body == "{\"name\":\"Demo\"}"
+    assert parse_content_length(raw) == 15u64
+}
+
+test "mcp initialize and tools/list return valid quiet json-rpc" {
+    let v = core.starter_vault("profiles")
+    let st = new_state(v, "vault.json", "profiles", core.default_hash_key(), [])
+    provide { std.sys.MemFs, std.sys.Net.Live, std.sys.Dns.Live, std.sys.SystemProcess } {
+        let init_res = handle_mcp_line("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\"}", mut st, 59i64) ?? ""
+        assert init_res.contains("\"protocolVersion\":\"2024-11-05\"")
+        assert init_res.contains("\"name\":\"bloodskin\"")
+
+        let tools_res = handle_mcp_line("{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}", mut st, 59i64) ?? ""
+        assert tools_res.contains("\"list_profiles\"")
+        assert tools_res.contains("\"get_profile_totp\"")
+        assert tools_res.contains("\"test_proxy\"")
+
+        let totp_res = handle_mcp_line("{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"get_profile_totp\",\"arguments\":{\"profile_id\":\"us-shop-01\"}}}", mut st, 59i64) ?? ""
+        assert totp_res.contains("287082")
+
+        let notif = handle_mcp_line("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}", mut st, 59i64)
+        assert notif.is_none()
+    }
+}

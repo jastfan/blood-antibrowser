@@ -1,0 +1,82 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  check-and-test:
+    name: Build & Test (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2022]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Blood 0.0.25 (Linux)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          sudo apt-get update && sudo apt-get install -y clang lld curl
+          curl -fsSL https://github.com/anomalyco/blood/releases/download/v0.0.25/blood-v0.0.25-x86_64-unknown-linux-gnu.tar.gz -o /tmp/blood.tar.gz
+          mkdir -p "$HOME/.local/bin"
+          tar -xzf /tmp/blood.tar.gz -C /tmp
+          find /tmp -maxdepth 3 -name blood -type f -exec cp {} "$HOME/.local/bin/blood" \;
+          chmod +x "$HOME/.local/bin/blood"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Install Blood 0.0.25 (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $url = "https://github.com/anomalyco/blood/releases/download/v0.0.25/blood-v0.0.25-x86_64-pc-windows-msvc.zip"
+          Invoke-WebRequest -Uri $url -OutFile "$env:TEMP\blood.zip"
+          Expand-Archive -Path "$env:TEMP\blood.zip" -DestinationPath "$env:LOCALAPPDATA\Programs\Blood" -Force
+          $bin = (Get-ChildItem "$env:LOCALAPPDATA\Programs\Blood" -Recurse -Filter "blood.exe" | Select-Object -First 1).DirectoryName
+          "$bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+
+      - name: Verify toolchain
+        run: blood --version
+
+      - name: Check
+        run: blood check
+
+      - name: Lint
+        run: blood lint
+
+      - name: Test
+        run: blood test
+
+      - name: Build (Linux)
+        if: runner.os == 'Linux'
+        run: blood build bloodskin.main -o bloodskin
+
+      - name: Build & size check (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          blood build bloodskin.main -o bloodskin.exe
+          ./scripts/check_size.ps1 -Binary bloodskin.exe -MaxMB 2.0
+
+  macos-manual:
+    name: Build & Test (macOS manual)
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Blood 0.0.25 (macOS)
+        run: |
+          curl -fsSL https://github.com/anomalyco/blood/releases/download/v0.0.25/blood-v0.0.25-aarch64-apple-darwin.tar.gz -o /tmp/blood.tar.gz
+          mkdir -p "$HOME/.local/bin"
+          tar -xzf /tmp/blood.tar.gz -C /tmp
+          find /tmp -maxdepth 3 -name blood -type f -exec cp {} "$HOME/.local/bin/blood" \;
+          chmod +x "$HOME/.local/bin/blood"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - run: blood check
+      - run: blood lint
+      - run: blood test

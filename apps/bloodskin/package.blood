@@ -1,0 +1,13 @@
+Package {
+    name: "bloodskin"
+    version: "0.1.0"
+    entry: "bloodskin.main"
+    deps: [
+        Dep { name: "core", caps: [] }
+        Dep { name: "store", caps: [.Fs] }
+        Dep { name: "runtime", caps: [.Fs, .Net, .Clock, .Process, .Stdio] }
+        Dep { name: "server", caps: [.Fs, .Net, .Clock, .Process, .Stdio] }
+    ]
+    caps: [.Fs, .Net, .Clock, .Env, .Stdio, .Random, .Process]
+    test_caps: [.Fs, .Env, .Stdio]
+}

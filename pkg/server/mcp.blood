@@ -1,0 +1,287 @@
+namespace server
+
+priv fn extract_json_id(line: str) -> str {
+    let pat = "\"id\":"
+    let p = line.find(pat) catch { std.NotFound => return "null" }
+    let i = p + pat.len()
+    while (i < line.len() && (line.byte(i) == 32u8 || line.byte(i) == 9u8)) { i += 1 }
+    let start = i
+    if (i < line.len() && line.byte(i) == 34u8) {
+        i += 1
+        while (i < line.len() && line.byte(i) != 34u8) { i += 1 }
+        if (i < line.len()) { i += 1 }
+        return line[start..i].clone()
+    }
+    while (i < line.len() && line.byte(i) >= 48u8 && line.byte(i) <= 57u8) { i += 1 }
+    if (i > start) { line[start..i].clone() } else { "null" }
+}
+
+priv fn persist_mcp(st: State) -> bool needs { std.sys.Fs } {
+    store.save_vault(st.vault_path, st.vault) catch {
+        std.sys.IoError { .. } => return false
+    }
+    true
+}
+
+priv fn mcp_text_result(id_raw: str, payload: str, is_err: bool) -> str {
+    let q = core.json_quote(payload)
+    let err_flag = if (is_err) { "true" } else { "false" }
+    "{\"jsonrpc\":\"2.0\",\"id\":$id_raw,\"result\":{\"isError\":$err_flag,\"content\":[{\"type\":\"text\",\"text\":$q}]}}"
+}
+
+priv fn mcp_tools_list_json(id_raw: str) -> str {
+    let tools = "[{\"name\":\"list_profiles\",\"description\":\"List all isolated browser profiles in the vault\"},{\"name\":\"get_profile\",\"description\":\"Fetch one profile by id\"},{\"name\":\"create_profile\",\"description\":\"Create a coherent isolated browser profile (name, os, group, kernel, proxy_id, locale, timezone)\"},{\"name\":\"delete_profile\",\"description\":\"Delete a profile by id\"},{\"name\":\"verify_profile\",\"description\":\"Check fingerprint coherence (OS, UA, platform, WebGL, WebRTC)\"},{\"name\":\"reset_fingerprint\",\"description\":\"Regenerate deterministic fingerprint seed for a profile\"},{\"name\":\"get_launch_args\",\"description\":\"Preview browser launch arguments for a profile\"},{\"name\":\"launch_profile\",\"description\":\"Launch an isolated browser kernel process for a profile\"},{\"name\":\"stop_profile\",\"description\":\"Stop a launched browser process by profile id\"},{\"name\":\"engine_info\",\"description\":\"List detected local browser kernels (blood-browser, chrome, edge)\"},{\"name\":\"list_proxies\",\"description\":\"List configured proxies (passwords redacted)\"},{\"name\":\"parse_proxy\",\"description\":\"Parse host:port, host:port:user:pass, or URL proxy strings\"},{\"name\":\"create_proxy\",\"description\":\"Add or update a proxy entry in the vault\"},{\"name\":\"test_proxy\",\"description\":\"Run a live TCP reachability and RTT probe against a proxy\"},{\"name\":\"align_profile_proxy\",\"description\":\"Align a profile timezone/locale/languages to a proxy country\"},{\"name\":\"get_profile_totp\",\"description\":\"Compute live RFC 6238 TOTP 2FA codes for a profile\"},{\"name\":\"get_cookies\",\"description\":\"Read cookies stored on a profile\"},{\"name\":\"add_cookie\",\"description\":\"Add a cookie to a profile\"},{\"name\":\"copy_cookies\",\"description\":\"Copy cookies from one profile to another\"},{\"name\":\"list_groups\",\"description\":\"List profile groups\"},{\"name\":\"list_schedules\",\"description\":\"List warmup/maintenance schedules\"},{\"name\":\"stats\",\"description\":\"Summary vault counts and coherence status\"},{\"name\":\"check_cdp\",\"description\":\"Probe localhost CDP /json/version for a profile port\"}]"
+    "{\"jsonrpc\":\"2.0\",\"id\":$id_raw,\"result\":{\"tools\":$tools}}"
+}
+
+/// Pure single-line MCP JSON-RPC handler (never writes directly to stdout).
+pub fn handle_mcp_line(line: str, mut st: State, now_s: i64) -> Option<str> needs { std.sys.Fs, std.sys.Net, std.sys.Dns, std.sys.Process } {
+    let trimmed = line.trim()
+    if (trimmed.is_empty()) { return .None }
+    let id_raw = extract_json_id(trimmed)
+    let method = core.json_field_str(trimmed, "method") ?? ""
+
+    if (method == "notifications/initialized") {
+        return .None
+    }
+    if (method == "initialize") {
+        return .Some("{\"jsonrpc\":\"2.0\",\"id\":$id_raw,\"result\":{\"protocolVersion\":\"2024-11-05\",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"bloodskin\",\"version\":\"0.1.0\"}}}")
+    }
+    if (method == "ping") {
+        return .Some("{\"jsonrpc\":\"2.0\",\"id\":$id_raw,\"result\":{}}")
+    }
+    if (method == "tools/list") {
+        return .Some(mcp_tools_list_json(id_raw))
+    }
+    if (method != "tools/call") {
+        return .Some("{\"jsonrpc\":\"2.0\",\"id\":$id_raw,\"error\":{\"code\":-32601,\"message\":\"method not found\"}}")
+    }
+
+    let tool = core.json_field_str(trimmed, "name") ?? ""
+    if (tool == "stats") {
+        return .Some(mcp_text_result(id_raw, std.json.encode(core.compute_stats(st.vault)), false))
+    }
+    if (tool == "list_profiles") {
+        return .Some(mcp_text_result(id_raw, std.json.encode(st.vault.profiles), false))
+    }
+    if (tool == "list_groups") {
+        return .Some(mcp_text_result(id_raw, std.json.encode(st.vault.groups), false))
+    }
+    if (tool == "list_schedules") {
+        return .Some(mcp_text_result(id_raw, std.json.encode(st.vault.schedules), false))
+    }
+    if (tool == "engine_info") {
+        return .Some(mcp_text_result(id_raw, std.json.encode(st.engines), false))
+    }
+    if (tool == "list_proxies") {
+        let safe: Vec<core.ProxyConfig> = []
+        for px in st.vault.proxies {
+            let item = px.clone()
+            if (!item.password.is_empty()) { item.password = "***" }
+            safe.push(item)
+        }
+        return .Some(mcp_text_result(id_raw, std.json.encode(safe), false))
+    }
+    if (tool == "parse_proxy") {
+        let raw = core.json_field_str(trimmed, "proxy") ?? ""
+        let cc = core.json_field_str(trimmed, "country") ?? ""
+        match core.parse_proxy_string(raw, "", cc, st.hash_key) {
+            .Ok(px) => return .Some(mcp_text_result(id_raw, std.json.encode(px), false))
+            .Err(msg) => return .Some(mcp_text_result(id_raw, msg, true))
+        }
+    }
+    if (tool == "create_proxy") {
+        let raw = core.json_field_str(trimmed, "proxy") ?? ""
+        let cc = core.json_field_str(trimmed, "country") ?? ""
+        let id_hint = core.json_field_str(trimmed, "id") ?? ""
+        match core.parse_proxy_string(raw, id_hint, cc, st.hash_key) {
+            .Ok(px) => {
+                match core.find_proxy_index(st.vault, px.id) {
+                    .Some(idx) => { st.vault.proxies[idx] = px.clone() }
+                    .None => st.vault.proxies.push(px.clone())
+                }
+                let saved = persist_mcp(st)
+if (!saved) { return .Some(mcp_text_result(id_raw, "failed to save vault.json", true)) }
+                return .Some(mcp_text_result(id_raw, std.json.encode(px), false))
+            }
+            .Err(msg) => return .Some(mcp_text_result(id_raw, msg, true))
+        }
+    }
+    if (tool == "test_proxy") {
+        let host = core.json_field_str(trimmed, "host") ?? ""
+        let port_u = core.json_field_u64(trimmed, "port") ?? 0u64
+        let pid = core.json_field_str(trimmed, "id") ?? ""
+        if (!pid.is_empty()) {
+            match core.find_proxy_index(st.vault, pid) {
+                .Some(idx) => {
+                    let px = st.vault.proxies.get_cloned(idx) ?? return .Some(mcp_text_result(id_raw, "proxy not found", true))
+                    let res = runtime.probe_tcp(px.host, px.port, 1500i64)
+                    return .Some(mcp_text_result(id_raw, std.json.encode(res), false))
+                }
+                .None => return .Some(mcp_text_result(id_raw, "proxy not found", true))
+            }
+        }
+        if (host.is_empty() || port_u == 0 || port_u > 65535) {
+            return .Some(mcp_text_result(id_raw, "provide id or host+port", true))
+        }
+        let res = runtime.probe_tcp(host, port_u.to_u16(), 1500i64)
+        return .Some(mcp_text_result(id_raw, std.json.encode(res), false))
+    }
+    if (tool == "create_profile") {
+        let pname = (core.json_field_str(trimmed, "profile_name") ?? "").trim()
+        if (pname.is_empty()) {
+            return .Some(mcp_text_result(id_raw, "profile_name argument is required", true))
+        }
+        let os_f = core.json_field_str(trimmed, "os") ?? "windows"
+        let group = core.json_field_str(trimmed, "group") ?? "default"
+        let loc = core.json_field_str(trimmed, "locale") ?? "en-US"
+        let tz = core.json_field_str(trimmed, "timezone") ?? "America/New_York"
+        let pid = core.safe_id(core.json_field_str(trimmed, "profile_id") ?? pname)
+        st.next_seed = core.xorshift64(st.next_seed)
+        let fp = core.generate_fingerprint(os_f, st.next_seed, loc, tz)
+        let prof = core.Profile {
+            id: pid.clone(),
+            name: pname,
+            group: group,
+            tags: [fp.os.clone()],
+            kernel: core.json_field_str(trimmed, "kernel") ?? "auto",
+            user_data_dir: store.join_path(st.profiles_root, pid),
+            cdp_port: core.next_cdp_port(st.vault),
+            proxy_id: core.json_field_str(trimmed, "proxy_id") ?? "",
+            fingerprint: fp,
+            warmup_urls: ["https://example.com"],
+        }
+        st.vault.profiles.push(prof.clone())
+        let saved = persist_mcp(st)
+if (!saved) { return .Some(mcp_text_result(id_raw, "failed to save vault.json", true)) }
+        return .Some(mcp_text_result(id_raw, std.json.encode(prof), false))
+    }
+    if (tool == "copy_cookies") {
+        let from_id = core.json_field_str(trimmed, "from_id") ?? ""
+        let to_id = core.json_field_str(trimmed, "to_id") ?? ""
+        let dom = core.json_field_str(trimmed, "domain") ?? ""
+        match store.copy_cookies_between(mut st.vault, from_id, to_id, dom) {
+            .Ok(n) => {
+                let saved = persist_mcp(st)
+if (!saved) { return .Some(mcp_text_result(id_raw, "failed to save vault.json", true)) }
+                return .Some(mcp_text_result(id_raw, "{\"copied\":$n}", false))
+            }
+            .Err(msg) => return .Some(mcp_text_result(id_raw, msg, true))
+        }
+    }
+
+    let pid = core.json_field_str(trimmed, "profile_id") ?? core.json_field_str(trimmed, "id") ?? ""
+    let idx = match core.find_profile_index(st.vault, pid) {
+        .Some(i) => i
+        .None => return .Some(mcp_text_result(id_raw, "profile '$pid' not found", true))
+    }
+    let prof = st.vault.profiles.get_cloned(idx) ?? return .Some(mcp_text_result(id_raw, "profile unavailable", true))
+
+    if (tool == "get_profile") {
+        return .Some(mcp_text_result(id_raw, std.json.encode(prof), false))
+    }
+    if (tool == "delete_profile") {
+        let kept: Vec<core.Profile> = []
+        for item in st.vault.profiles { if (item.id != pid) { kept.push(item.clone()) } }
+        st.vault.profiles = kept
+        let saved = persist_mcp(st)
+if (!saved) { return .Some(mcp_text_result(id_raw, "failed to save vault.json", true)) }
+        return .Some(mcp_text_result(id_raw, "{\"deleted\":true}", false))
+    }
+    if (tool == "verify_profile") {
+        return .Some(mcp_text_result(id_raw, std.json.encode(core.check_coherence(prof)), false))
+    }
+    if (tool == "reset_fingerprint") {
+        st.next_seed = core.xorshift64(st.next_seed)
+        prof.fingerprint = core.reset_fingerprint(prof.fingerprint, st.next_seed)
+        st.vault.profiles[idx] = prof.clone()
+        let saved = persist_mcp(st)
+if (!saved) { return .Some(mcp_text_result(id_raw, "failed to save vault.json", true)) }
+        return .Some(mcp_text_result(id_raw, std.json.encode(prof.fingerprint), false))
+    }
+    if (tool == "get_profile_totp") {
+        let codes: Vec<core.TotpCode> = []
+        for acct in prof.totp {
+            match core.compute_account_totp(acct, now_s) {
+                .Ok(c) => codes.push(c)
+                .Err(_) => ()
+            }
+        }
+        return .Some(mcp_text_result(id_raw, std.json.encode(codes), false))
+    }
+    if (tool == "get_cookies") {
+        return .Some(mcp_text_result(id_raw, std.json.encode(prof.cookies), false))
+    }
+    if (tool == "add_cookie") {
+        let cname = core.json_field_str(trimmed, "cookie_name") ?? ""
+        let cval = core.json_field_str(trimmed, "value") ?? ""
+        let cdom = core.json_field_str(trimmed, "domain") ?? ""
+        if (cname.is_empty() || cdom.is_empty()) {
+            return .Some(mcp_text_result(id_raw, "cookie_name and domain required", true))
+        }
+        prof.cookies.push(core.CookieEntry { name: cname, value: cval, domain: cdom })
+        st.vault.profiles[idx] = prof.clone()
+        let saved = persist_mcp(st)
+if (!saved) { return .Some(mcp_text_result(id_raw, "failed to save vault.json", true)) }
+        return .Some(mcp_text_result(id_raw, std.json.encode(prof.cookies), false))
+    }
+    if (tool == "align_profile_proxy") {
+        let px_id = core.json_field_str(trimmed, "proxy_id") ?? prof.proxy_id
+        match core.find_proxy_index(st.vault, px_id) {
+            .Some(pi) => {
+                let px = st.vault.proxies.get_cloned(pi) ?? return .Some(mcp_text_result(id_raw, "proxy missing", true))
+                prof = core.align_profile_to_proxy(prof, px, st.hash_key)
+                st.vault.profiles[idx] = prof.clone()
+                let saved = persist_mcp(st)
+if (!saved) { return .Some(mcp_text_result(id_raw, "failed to save vault.json", true)) }
+                return .Some(mcp_text_result(id_raw, std.json.encode(prof), false))
+            }
+            .None => return .Some(mcp_text_result(id_raw, "proxy '$px_id' not found", true))
+        }
+    }
+    if (tool == "get_launch_args") {
+        let eng = runtime.pick_engine(st.engines, prof.kernel) ?? return .Some(mcp_text_result(id_raw, "no browser kernel detected", true))
+        let px_opt: Option<core.ProxyConfig> = match core.find_proxy_index(st.vault, prof.proxy_id) {
+            .Some(pi) => st.vault.proxies.get_cloned(pi)
+            .None => .None
+        }
+        let plan = runtime.build_launch_plan(prof, px_opt, eng, false, "")
+        return .Some(mcp_text_result(id_raw, std.json.encode(plan), false))
+    }
+    if (tool == "check_cdp") {
+        return .Some(mcp_text_result(id_raw, std.json.encode(runtime.probe_cdp(prof.cdp_port)), false))
+    }
+    if (tool == "launch_profile") {
+        let eng = runtime.pick_engine(st.engines, prof.kernel) ?? return .Some(mcp_text_result(id_raw, "no browser kernel detected", true))
+        let px_opt: Option<core.ProxyConfig> = match core.find_proxy_index(st.vault, prof.proxy_id) {
+            .Some(pi) => st.vault.proxies.get_cloned(pi)
+            .None => .None
+        }
+        let headless = core.json_field_bool(trimmed, "headless") ?? false
+        match runtime.launch_profile(prof, px_opt, eng, headless, "") {
+            .Ok(res) => {
+                prof.status = "running"
+                prof.pid = res.pid
+                prof.last_launched_s = now_s
+                st.vault.profiles[idx] = prof
+                let saved = persist_mcp(st)
+if (!saved) { return .Some(mcp_text_result(id_raw, "failed to save vault.json", true)) }
+                return .Some(mcp_text_result(id_raw, std.json.encode(res), false))
+            }
+            .Err(msg) => return .Some(mcp_text_result(id_raw, msg, true))
+        }
+    }
+    if (tool == "stop_profile") {
+        let ok = match runtime.stop_profile(prof.pid) {
+            .Ok(b) => b
+            .Err(_) => false
+        }
+        prof.status = "stopped"
+        prof.pid = 0u64
+        st.vault.profiles[idx] = prof
+        let saved = persist_mcp(st)
+if (!saved) { return .Some(mcp_text_result(id_raw, "failed to save vault.json", true)) }
+        return .Some(mcp_text_result(id_raw, "{\"stopped\":$ok}", false))
+    }
+    .Some(mcp_text_result(id_raw, "unknown tool '$tool'", true))
+}

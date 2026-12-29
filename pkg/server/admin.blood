@@ -1,0 +1,476 @@
+namespace server
+
+/// Mutable server runtime state for the BloodSkin control plane.
+pub struct State {
+    pub vault: core.Vault
+    pub vault_path: str
+    pub profiles_root: str
+    pub hash_key: std.crypto.SipKey
+    pub engines: Vec<core.EngineInfo>
+    pub next_seed: u64
+}
+
+pub fn new_state(
+    vault: core.Vault,
+    vault_path: str,
+    profiles_root: str,
+    hash_key: std.crypto.SipKey,
+    engines: Vec<core.EngineInfo>,
+) -> State {
+    State {
+        vault: vault.clone(),
+        vault_path: vault_path.clone(),
+        profiles_root: profiles_root.clone(),
+        hash_key: hash_key,
+        engines: engines.clone(),
+        next_seed: 1009u64,
+    }
+}
+
+priv fn persist_state(st: State) -> bool needs { std.sys.Fs, std.sys.Stdio } {
+    store.save_vault(st.vault_path, st.vault) catch {
+        std.sys.IoError { .. } => {
+            std.sys.Stdio.eprintln("bloodskin: failed to save vault to ${st.vault_path}")
+            return false
+        }
+    }
+    true
+}
+
+priv fn unix_now_s() -> i64 needs { std.sys.Clock } {
+    let ts = std.sys.Clock.wall()
+    ts.ns / 1000000000i64
+}
+
+priv fn find_proxy_opt(vault: core.Vault, proxy_id: str) -> Option<core.ProxyConfig> {
+    if (proxy_id.is_empty()) { return .None }
+    match core.find_proxy_index(vault, proxy_id) {
+        .Some(idx) => vault.proxies.get_cloned(idx)
+        .None => .None
+    }
+}
+
+priv fn profile_totp_codes(p: core.Profile, now_s: i64) -> Vec<core.TotpCode> {
+    let codes: Vec<core.TotpCode> = []
+    for acct in p.totp {
+        match core.compute_account_totp(acct, now_s) {
+            .Ok(tc) => codes.push(tc)
+            .Err(_) => ()
+        }
+    }
+    codes
+}
+
+/// Dispatch all `/api/*` and `/__ui` endpoints for the localhost control plane.
+pub fn handle_api(fd: std.os.Fd, mut st: State, req: HttpRequest, port: u16) needs { std.sys.Net, std.sys.Fs, std.sys.Dns, std.sys.Clock, std.sys.Process, std.sys.Stdio } {
+    let p = req.path
+    if (p == "/" || p == "/__ui" || p == "/ui") {
+        reply(fd, 200u64, "text/html; charset=utf-8", render_ui_html(port))
+        return
+    }
+    if (p == "/api/health" && req.method == "GET") {
+        let stats = core.compute_stats(st.vault)
+        let body = "{\"ok\":true,\"name\":\"bloodskin\",\"version\":\"0.1.0\",\"profiles\":${stats.profiles},\"proxies\":${stats.proxies},\"running\":${stats.running},\"host\":\"127.0.0.1:$port\"}"
+        reply_json(fd, 200u64, body)
+        return
+    }
+    if (p == "/api/stats" && req.method == "GET") {
+        let stats = core.compute_stats(st.vault)
+        reply_json(fd, 200u64, std.json.encode(stats))
+        return
+    }
+    if (p == "/api/engines" && req.method == "GET") {
+        reply_json(fd, 200u64, std.json.encode(st.engines))
+        return
+    }
+    if (p == "/api/groups" && req.method == "GET") {
+        reply_json(fd, 200u64, std.json.encode(st.vault.groups))
+        return
+    }
+    if (p == "/api/groups" && req.method == "POST") {
+        let name = (core.json_field_str(req.body, "name") ?? "").trim()
+        if (name.is_empty()) {
+            reply_json(fd, 400u64, "{\"error\":\"group name required\"}")
+            return
+        }
+        let exists = false
+        for g in st.vault.groups { if (g == name) { exists = true } }
+        if (!exists) { st.vault.groups.push(name.clone()) }
+        let _ = persist_state(st)
+        reply_json(fd, 201u64, std.json.encode(st.vault.groups))
+        return
+    }
+    if (p == "/api/schedules" && req.method == "GET") {
+        reply_json(fd, 200u64, std.json.encode(st.vault.schedules))
+        return
+    }
+    if (p == "/api/schedules" && req.method == "POST") {
+        let name = core.json_field_str(req.body, "name") ?? "Warmup"
+        let pid = core.json_field_str(req.body, "profile_id") ?? ""
+        let action = core.json_field_str(req.body, "action") ?? "warmup"
+        let cron = core.json_field_str(req.body, "cron") ?? "0 9 * * *"
+        let sid = core.safe_id(core.json_field_str(req.body, "id") ?? name)
+        st.vault.schedules.push(core.ScheduleTask {
+            id: sid.clone(),
+            name: name,
+            profile_id: pid,
+            action: action,
+            cron: cron,
+            enabled: true,
+            last_run_s: 0i64,
+        })
+        let _ = persist_state(st)
+        reply_json(fd, 201u64, "{\"created\":true,\"id\":${core.json_quote(sid)}}")
+        return
+    }
+    if (p == "/api/save" && req.method == "POST") {
+        let ok = persist_state(st)
+        if (ok) { reply_json(fd, 200u64, "{\"saved\":true}") }
+        else { reply_json(fd, 500u64, "{\"error\":\"failed to write vault.json\"}") }
+        return
+    }
+    if (p == "/api/reload" && req.method == "POST") {
+        let loaded = store.load_vault(st.vault_path) catch {
+            std.sys.IoError { .. } => { reply_json(fd, 500u64, "{\"error\":\"io error reading vault\"}"); return }
+            std.Malformed { .. } => { reply_json(fd, 400u64, "{\"error\":\"invalid utf-8 in vault\"}"); return }
+            std.json.Bad { .. } => { reply_json(fd, 400u64, "{\"error\":\"invalid json in vault\"}"); return }
+        }
+        st.vault = loaded
+        reply_json(fd, 200u64, "{\"reloaded\":true,\"profiles\":${st.vault.profiles.len()}}")
+        return
+    }
+    if (p == "/api/proxies" && req.method == "GET") {
+        let safe: Vec<core.ProxyConfig> = []
+        for px in st.vault.proxies {
+            let item = px.clone()
+            if (!item.password.is_empty()) { item.password = "***" }
+            safe.push(item)
+        }
+        reply_json(fd, 200u64, std.json.encode(safe))
+        return
+    }
+    if (p == "/api/proxies/parse" && req.method == "POST") {
+        let raw = core.json_field_str(req.body, "proxy") ?? core.json_field_str(req.body, "raw") ?? ""
+        let cc = core.json_field_str(req.body, "country") ?? ""
+        let id_hint = core.json_field_str(req.body, "id") ?? ""
+        match core.parse_proxy_string(raw, id_hint, cc, st.hash_key) {
+            .Ok(px) => reply_json(fd, 200u64, std.json.encode(px))
+            .Err(msg) => reply_json(fd, 400u64, "{\"error\":${core.json_quote(msg)}}")
+        }
+        return
+    }
+    if (p == "/api/proxies" && req.method == "POST") {
+        let raw = core.json_field_str(req.body, "proxy") ?? core.json_field_str(req.body, "raw") ?? ""
+        let cc = core.json_field_str(req.body, "country") ?? ""
+        let id_hint = core.json_field_str(req.body, "id") ?? ""
+        let px = match core.parse_proxy_string(raw, id_hint, cc, st.hash_key) {
+            .Ok(x) => x
+            .Err(msg) => {
+                reply_json(fd, 400u64, "{\"error\":${core.json_quote(msg)}}")
+                return
+            }
+        }
+        let lbl = core.json_field_str(req.body, "label") ?? ""
+        if (!lbl.trim().is_empty()) { px.label = lbl }
+        match core.find_proxy_index(st.vault, px.id) {
+            .Some(idx) => { st.vault.proxies[idx] = px.clone() }
+            .None => st.vault.proxies.push(px.clone())
+        }
+        let _ = persist_state(st)
+        reply_json(fd, 201u64, std.json.encode(px))
+        return
+    }
+    if (p == "/api/proxies/test" && req.method == "POST") {
+        let pid = core.json_field_str(req.body, "id") ?? ""
+        let host = core.json_field_str(req.body, "host") ?? ""
+        let port_u = core.json_field_u64(req.body, "port") ?? 0u64
+        let raw = core.json_field_str(req.body, "proxy") ?? ""
+        if (!pid.is_empty()) {
+            match core.find_proxy_index(st.vault, pid) {
+                .Some(idx) => {
+                    let px = st.vault.proxies.get_cloned(idx) ?? return
+                    let res = runtime.probe_tcp(px.host, px.port, 1500i64)
+                    px.status = if (res.reachable) { "ok" } else { "unreachable" }
+                    px.latency_ms = res.latency_ms
+                    st.vault.proxies[idx] = px
+                    let _ = persist_state(st)
+                    reply_json(fd, 200u64, std.json.encode(res))
+                    return
+                }
+                .None => {
+                    reply_json(fd, 404u64, "{\"error\":\"proxy not found\"}")
+                    return
+                }
+            }
+        }
+        if (!raw.is_empty()) {
+            match core.parse_proxy_string(raw, "", "", st.hash_key) {
+                .Ok(px) => {
+                    let res = runtime.probe_tcp(px.host, px.port, 1500i64)
+                    reply_json(fd, 200u64, std.json.encode(res))
+                    return
+                }
+                .Err(msg) => {
+                    reply_json(fd, 400u64, "{\"error\":${core.json_quote(msg)}}")
+                    return
+                }
+            }
+        }
+        if (host.is_empty() || port_u == 0 || port_u > 65535) {
+            reply_json(fd, 400u64, "{\"error\":\"provide id, proxy, or host+port\"}")
+            return
+        }
+        let res = runtime.probe_tcp(host, port_u.to_u16(), 1500i64)
+        reply_json(fd, 200u64, std.json.encode(res))
+        return
+    }
+    if (p == "/api/profiles" && req.method == "GET") {
+        let gf = query_param(req.query, "group") ?? ""
+        let tf = query_param(req.query, "tag") ?? ""
+        let list = core.filter_profiles(st.vault, gf, tf)
+        reply_json(fd, 200u64, std.json.encode(list))
+        return
+    }
+    if (p == "/api/profiles" && req.method == "POST") {
+        let name = (core.json_field_str(req.body, "name") ?? "").trim()
+        if (name.is_empty()) {
+            reply_json(fd, 400u64, "{\"error\":\"profile name is required\"}")
+            return
+        }
+        let raw_id = core.json_field_str(req.body, "id") ?? name
+        let pid = core.safe_id(raw_id)
+        match core.find_profile_index(st.vault, pid) {
+            .Some(_) => {
+                reply_json(fd, 409u64, "{\"error\":\"profile id '$pid' already exists\"}")
+                return
+            }
+            .None => ()
+        }
+        let os_f = core.json_field_str(req.body, "os") ?? "windows"
+        let group = core.json_field_str(req.body, "group") ?? "default"
+        let kernel = core.json_field_str(req.body, "kernel") ?? "auto"
+        let proxy_id = core.json_field_str(req.body, "proxy_id") ?? ""
+        let loc = core.json_field_str(req.body, "locale") ?? "en-US"
+        let tz = core.json_field_str(req.body, "timezone") ?? "America/New_York"
+        let notes = core.json_field_str(req.body, "notes") ?? ""
+        let secret = core.json_field_str(req.body, "totp_secret") ?? ""
+        st.next_seed = core.xorshift64(st.next_seed)
+        let fp = core.generate_fingerprint(os_f, st.next_seed, loc, tz)
+        let totps: Vec<core.TotpAccount> = []
+        if (!secret.trim().is_empty()) {
+            if (!core.is_valid_totp_secret(secret)) {
+                reply_json(fd, 400u64, "{\"error\":\"invalid Base32 totp_secret\"}")
+                return
+            }
+            totps.push(core.TotpAccount {
+                label: name.clone(),
+                issuer: "BloodSkin",
+                secret_b32: core.upper_ascii(secret.trim()),
+                digits: 6u64,
+                period: 30u64,
+            })
+        }
+        let prof = core.Profile {
+            id: pid.clone(),
+            name: name,
+            group: group.clone(),
+            tags: [fp.os.clone(), core.lower_ascii(fp.locale)],
+            notes: notes,
+            kernel: kernel,
+            user_data_dir: store.join_path(st.profiles_root, pid),
+            cdp_port: core.next_cdp_port(st.vault),
+            proxy_id: proxy_id.clone(),
+            fingerprint: fp,
+            cookies: [],
+            bookmarks: [],
+            totp: totps,
+            warmup_urls: ["https://example.com"],
+            last_launched_s: 0i64,
+            status: "stopped",
+            pid: 0u64,
+        }
+        match find_proxy_opt(st.vault, proxy_id) {
+            .Some(px) => { prof = core.align_profile_to_proxy(prof, px, st.hash_key) }
+            .None => ()
+        }
+        let _ = store.ensure_profile_dir(prof) catch {
+            std.sys.IoError { .. } => {
+                reply_json(fd, 500u64, "{\"error\":\"failed to create profile directory\"}")
+                return
+            }
+        }
+        let g_exists = false
+        for g in st.vault.groups { if (g == group) { g_exists = true } }
+        if (!g_exists && !group.is_empty()) { st.vault.groups.push(group) }
+        st.vault.profiles.push(prof.clone())
+        let _ = persist_state(st)
+        reply_json(fd, 201u64, std.json.encode(prof))
+        return
+    }
+    if (p == "/api/profiles/copy-cookies" && req.method == "POST") {
+        let from_id = core.json_field_str(req.body, "from_id") ?? ""
+        let to_id = core.json_field_str(req.body, "to_id") ?? ""
+        let domain = core.json_field_str(req.body, "domain") ?? ""
+        match store.copy_cookies_between(mut st.vault, from_id, to_id, domain) {
+            .Ok(copied) => {
+                let _ = persist_state(st)
+                reply_json(fd, 200u64, "{\"copied\":$copied}")
+            }
+            .Err(msg) => reply_json(fd, 400u64, "{\"error\":${core.json_quote(msg)}}")
+        }
+        return
+    }
+    if (p.starts_with("/api/profiles/")) {
+        let rest = p[14..p.len()].clone()
+        let segs = rest.split("/")
+        let pid = url_decode(segs.get_cloned(0) ?? "")
+        let action = segs.get_cloned(1) ?? ""
+        let idx = match core.find_profile_index(st.vault, pid) {
+            .Some(i) => i
+            .None => {
+                reply_json(fd, 404u64, "{\"error\":\"profile '$pid' not found\"}")
+                return
+            }
+        }
+        let prof = st.vault.profiles.get_cloned(idx) ?? return
+        if (action.is_empty() && req.method == "GET") {
+            reply_json(fd, 200u64, std.json.encode(prof))
+            return
+        }
+        if (action.is_empty() && req.method == "DELETE") {
+            let kept: Vec<core.Profile> = []
+            for item in st.vault.profiles {
+                if (item.id != pid) { kept.push(item.clone()) }
+            }
+            st.vault.profiles = kept
+            let _ = persist_state(st)
+            reply_json(fd, 200u64, "{\"deleted\":true,\"id\":${core.json_quote(pid)}}")
+            return
+        }
+        if (action.is_empty() && req.method == "PATCH") {
+            match core.json_field_str(req.body, "name") { .Some(v) => { prof.name = v }, .None => () }
+            match core.json_field_str(req.body, "group") { .Some(v) => { prof.group = v }, .None => () }
+            match core.json_field_str(req.body, "notes") { .Some(v) => { prof.notes = v }, .None => () }
+            match core.json_field_str(req.body, "kernel") { .Some(v) => { prof.kernel = v }, .None => () }
+            match core.json_field_str(req.body, "proxy_id") { .Some(v) => { prof.proxy_id = v }, .None => () }
+            st.vault.profiles[idx] = prof.clone()
+            let _ = persist_state(st)
+            reply_json(fd, 200u64, std.json.encode(prof))
+            return
+        }
+        if (action == "verify" && (req.method == "POST" || req.method == "GET")) {
+            let rep = core.check_coherence(prof)
+            reply_json(fd, 200u64, std.json.encode(rep))
+            return
+        }
+        if (action == "reset-fingerprint" && req.method == "POST") {
+            st.next_seed = core.xorshift64(st.next_seed)
+            prof.fingerprint = core.reset_fingerprint(prof.fingerprint, st.next_seed)
+            st.vault.profiles[idx] = prof.clone()
+            let _ = persist_state(st)
+            reply_json(fd, 200u64, std.json.encode(prof.fingerprint))
+            return
+        }
+        if (action == "align-proxy" && req.method == "POST") {
+            let proxy_id = core.json_field_str(req.body, "proxy_id") ?? prof.proxy_id
+            match find_proxy_opt(st.vault, proxy_id) {
+                .Some(px) => {
+                    prof = core.align_profile_to_proxy(prof, px, st.hash_key)
+                    st.vault.profiles[idx] = prof.clone()
+                    let _ = persist_state(st)
+                    reply_json(fd, 200u64, std.json.encode(prof))
+                }
+                .None => reply_json(fd, 404u64, "{\"error\":\"proxy '$proxy_id' not found\"}")
+            }
+            return
+        }
+        if (action == "totp" && req.method == "GET") {
+            let codes = profile_totp_codes(prof, unix_now_s())
+            reply_json(fd, 200u64, std.json.encode(codes))
+            return
+        }
+        if (action == "cookies" && req.method == "GET") {
+            reply_json(fd, 200u64, std.json.encode(prof.cookies))
+            return
+        }
+        if (action == "cookies" && req.method == "POST") {
+            let name = core.json_field_str(req.body, "name") ?? ""
+            let value = core.json_field_str(req.body, "value") ?? ""
+            let domain = core.json_field_str(req.body, "domain") ?? ""
+            if (name.is_empty() || domain.is_empty()) {
+                reply_json(fd, 400u64, "{\"error\":\"cookie name and domain required\"}")
+                return
+            }
+            prof.cookies.push(core.CookieEntry {
+                name: name,
+                value: value,
+                domain: domain,
+                path: core.json_field_str(req.body, "path") ?? "/",
+                secure: core.json_field_bool(req.body, "secure") ?? true,
+                http_only: core.json_field_bool(req.body, "http_only") ?? false,
+                same_site: core.json_field_str(req.body, "same_site") ?? "Lax",
+                expires: 0i64,
+            })
+            st.vault.profiles[idx] = prof.clone()
+            let _ = persist_state(st)
+            reply_json(fd, 201u64, std.json.encode(prof.cookies))
+            return
+        }
+        if (action == "launch-args" && req.method == "GET") {
+            let eng = match runtime.pick_engine(st.engines, prof.kernel) {
+                .Some(e) => e
+                .None => {
+                    reply_json(fd, 404u64, "{\"error\":\"no browser kernel detected on host\"}")
+                    return
+                }
+            }
+            let headless = (query_param(req.query, "headless") ?? "") == "1"
+            let url = query_param(req.query, "url") ?? ""
+            let plan = runtime.build_launch_plan(prof, find_proxy_opt(st.vault, prof.proxy_id), eng, headless, url)
+            reply_json(fd, 200u64, std.json.encode(plan))
+            return
+        }
+        if (action == "launch" && req.method == "POST") {
+            let eng = match runtime.pick_engine(st.engines, prof.kernel) {
+                .Some(e) => e
+                .None => {
+                    reply_json(fd, 404u64, "{\"error\":\"no browser kernel detected on host\"}")
+                    return
+                }
+            }
+            let headless = core.json_field_bool(req.body, "headless") ?? false
+            let url = core.json_field_str(req.body, "url") ?? ""
+            match runtime.launch_profile(prof, find_proxy_opt(st.vault, prof.proxy_id), eng, headless, url) {
+                .Ok(res) => {
+                    prof.status = "running"
+                    prof.pid = res.pid
+                    prof.last_launched_s = unix_now_s()
+                    st.vault.profiles[idx] = prof
+                    let _ = persist_state(st)
+                    reply_json(fd, 200u64, std.json.encode(res))
+                }
+                .Err(msg) => reply_json(fd, 500u64, "{\"error\":${core.json_quote(msg)}}")
+            }
+            return
+        }
+        if (action == "stop" && req.method == "POST") {
+            let stopped_pid = prof.pid
+            let ok = match runtime.stop_profile(prof.pid) {
+                .Ok(b) => b
+                .Err(_) => false
+            }
+            prof.status = "stopped"
+            prof.pid = 0u64
+            st.vault.profiles[idx] = prof
+            let _ = persist_state(st)
+            reply_json(fd, 200u64, "{\"stopped\":$ok,\"pid\":$stopped_pid}")
+            return
+        }
+        if (action == "cdp" && req.method == "GET") {
+            let probe = runtime.probe_cdp(prof.cdp_port)
+            reply_json(fd, 200u64, std.json.encode(probe))
+            return
+        }
+    }
+    reply_json(fd, 404u64, "{\"error\":\"not found\",\"path\":${core.json_quote(p)}}")
+}

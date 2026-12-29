@@ -1,0 +1,71 @@
+namespace runtime
+
+test "build_launch_plan generates isolated chromium flags" {
+    let v = core.starter_vault("C:/vault/profiles")
+    let p = v.profiles.get_cloned(0) ?? core.Profile {}
+    let eng = core.EngineInfo {
+        id: "chrome",
+        name: "Chrome",
+        path: "C:/Chrome/chrome.exe",
+        mode: "chromium",
+        available: true,
+        supports_cdp: true,
+    }
+    let px = core.ProxyConfig {
+        id: "px1",
+        scheme: "http",
+        host: "127.0.0.1",
+        port: 8888u16,
+    }
+    let plan = build_launch_plan(p, .Some(px), eng, true, "https://example.com")
+    assert plan.cdp_port == 9222u16
+    let has_udir = false
+    let has_cdp = false
+    let has_proxy = false
+    let has_webrtc = false
+    let has_headless = false
+    for a in plan.args {
+        if (a == "--user-data-dir=C:/vault/profiles/us-shop-01") { has_udir = true }
+        if (a == "--remote-debugging-port=9222") { has_cdp = true }
+        if (a == "--proxy-server=http://127.0.0.1:8888") { has_proxy = true }
+        if (a == "--force-webrtc-ip-handling-policy=disable_non_proxied_udp") { has_webrtc = true }
+        if (a == "--headless=new") { has_headless = true }
+    }
+    assert has_udir
+    assert has_cdp
+    assert has_proxy
+    assert has_webrtc
+    assert has_headless
+}
+
+test "build_launch_plan generates blood-browser serve --cdp args" {
+    let v = core.starter_vault("profiles")
+    let p = v.profiles.get_cloned(2) ?? core.Profile {}
+    let eng = core.EngineInfo {
+        id: "blood-browser",
+        name: "Blood Browser",
+        path: "blood-browser.exe",
+        mode: "blood-browser",
+        available: true,
+        supports_cdp: true,
+    }
+    let plan = build_launch_plan(p, .None, eng, false, "")
+    assert plan.args.len() >= 6
+    let has_serve = false
+    let has_cdp = false
+    let has_udir = false
+    let has_ua = false
+    let has_lang = false
+    for a in plan.args {
+        if (a == "serve") { has_serve = true }
+        if (a == "--cdp") { has_cdp = true }
+        if (a.starts_with("--user-data-dir=")) { has_udir = true }
+        if (a.starts_with("--user-agent=")) { has_ua = true }
+        if (a.starts_with("--lang=")) { has_lang = true }
+    }
+    assert has_serve
+    assert has_cdp
+    assert has_udir
+    assert has_ua
+    assert has_lang
+}

@@ -1,0 +1,206 @@
+namespace core
+
+/// Generate a coherent, deterministic browser fingerprint for `os_family` (`windows`, `macos`, `linux`).
+pub fn generate_fingerprint(os_family: str, seed_in: u64, locale_override: str, tz_override: str) -> Fingerprint {
+    let s1 = xorshift64(seed_in)
+    let s2 = xorshift64(s1)
+    let s3 = xorshift64(s2)
+    let s4 = xorshift64(s3)
+    let norm = lower_ascii(os_family.trim())
+    let os_name = if (norm == "mac" || norm == "macos" || norm == "darwin") { "macos" }
+        else if (norm == "linux") { "linux" }
+        else { "windows" }
+
+    let ver_pick = s1 % 3
+    let bver = if (ver_pick == 0) { "135" } else if (ver_pick == 1) { "136" } else { "137" }
+
+    let cores_pick = s2 % 3
+    let cores = if (cores_pick == 0) { 4u64 } else if (cores_pick == 1) { 8u64 } else { 12u64 }
+    let mem_gb = if (cores <= 4) { 8u64 } else if (cores == 8) { 8u64 } else { 16u64 }
+
+    let scr_pick = s3 % 4
+    let sw = 1920u64
+    let sh = 1080u64
+    let dpr = 1u64
+    if (os_name == "macos") {
+        if (scr_pick == 0) { sw = 1440; sh = 900; dpr = 2 }
+        else if (scr_pick == 1) { sw = 1512; sh = 982; dpr = 2 }
+        else if (scr_pick == 2) { sw = 1728; sh = 1117; dpr = 2 }
+        else { sw = 1470; sh = 956; dpr = 2 }
+    } else {
+        if (scr_pick == 0) { sw = 1920; sh = 1080; dpr = 1 }
+        else if (scr_pick == 1) { sw = 1536; sh = 864; dpr = 1 }
+        else if (scr_pick == 2) { sw = 1366; sh = 768; dpr = 1 }
+        else { sw = 2560; sh = 1440; dpr = 1 }
+    }
+
+    let arch = "x64"
+    let platform = "Win32"
+    let ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/$bver.0.0.0 Safari/537.36"
+    let gpu_vendor = "Google Inc. (NVIDIA)"
+    let gpu_renderer = "ANGLE (NVIDIA, NVIDIA GeForce RTX 3060 Direct3D11 vs_5_0 ps_5_0, D3D11)"
+
+    if (os_name == "macos") {
+        arch = "arm64"
+        platform = "MacIntel"
+        ua = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/$bver.0.0.0 Safari/537.36"
+        gpu_vendor = "Google Inc. (Apple)"
+        let m_pick = s4 % 3
+        gpu_renderer = if (m_pick == 0) {
+            "ANGLE (Apple, ANGLE Metal Renderer: Apple M1, Unspecified Version)"
+        } else if (m_pick == 1) {
+            "ANGLE (Apple, ANGLE Metal Renderer: Apple M2, Unspecified Version)"
+        } else {
+            "ANGLE (Apple, ANGLE Metal Renderer: Apple M3, Unspecified Version)"
+        }
+    } else if (os_name == "linux") {
+        arch = "x64"
+        platform = "Linux x86_64"
+        ua = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/$bver.0.0.0 Safari/537.36"
+        gpu_vendor = "Google Inc. (Intel)"
+        let l_pick = s4 % 2
+        gpu_renderer = if (l_pick == 0) {
+            "ANGLE (Intel, Mesa Intel(R) UHD Graphics 620 (KBL GT2), OpenGL 4.6)"
+        } else {
+            "ANGLE (AMD, AMD Radeon Vega 8 Graphics (raven, LLVM 18.1.3), OpenGL 4.6)"
+        }
+    } else {
+        let w_pick = s4 % 3
+        if (w_pick == 0) {
+            gpu_vendor = "Google Inc. (NVIDIA)"
+            gpu_renderer = "ANGLE (NVIDIA, NVIDIA GeForce RTX 3060 Direct3D11 vs_5_0 ps_5_0, D3D11)"
+        } else if (w_pick == 1) {
+            gpu_vendor = "Google Inc. (Intel)"
+            gpu_renderer = "ANGLE (Intel, Intel(R) Iris(R) Xe Graphics Direct3D11 vs_5_0 ps_5_0, D3D11)"
+        } else {
+            gpu_vendor = "Google Inc. (AMD)"
+            gpu_renderer = "ANGLE (AMD, AMD Radeon RX 6600 Direct3D11 vs_5_0 ps_5_0, D3D11)"
+        }
+    }
+
+    let tz = if (tz_override.trim().is_empty()) { "America/New_York" } else { tz_override.trim().clone() }
+    let loc = if (locale_override.trim().is_empty()) { "en-US" } else { locale_override.trim().clone() }
+    let langs = if (loc.contains("-")) {
+        let base = loc.split("-").get_cloned(0) ?? "en"
+        "$loc,$base"
+    } else {
+        loc.clone()
+    }
+
+    Fingerprint {
+        os: os_name,
+        arch: arch,
+        platform: platform,
+        browser_brand: "Chrome",
+        browser_version: bver,
+        user_agent: ua,
+        screen_w: sw,
+        screen_h: sh,
+        device_scale: dpr,
+        hardware_concurrency: cores,
+        device_memory_gb: mem_gb,
+        webgl_vendor: gpu_vendor,
+        webgl_renderer: gpu_renderer,
+        timezone: tz,
+        locale: loc,
+        languages: langs,
+        canvas_seed: (s2 % 999983u64) + 17u64,
+        audio_seed: (s3 % 999979u64) + 31u64,
+        webrtc_mode: "disable_non_proxied_udp",
+        do_not_track: false,
+        seed: if (seed_in == 0) { 42u64 } else { seed_in },
+    }
+}
+
+/// Reset a profile's fingerprint using a fresh seed while preserving OS family, locale, and timezone.
+pub fn reset_fingerprint(fp: Fingerprint, new_seed: u64) -> Fingerprint {
+    generate_fingerprint(fp.os, new_seed, fp.locale, fp.timezone)
+}
+
+/// Audit a profile's fingerprint for internal contradictions (OS vs UA vs platform vs WebGL vs WebRTC).
+pub fn check_coherence(profile: Profile) -> CoherenceReport {
+    let fp = profile.fingerprint
+    let issues: Vec<str> = []
+    let warnings: Vec<str> = []
+
+    let ua_low = lower_ascii(fp.user_agent)
+    let plat_low = lower_ascii(fp.platform)
+    let gpu_low = lower_ascii(fp.webgl_renderer)
+
+    if (fp.os == "windows") {
+        if (!ua_low.contains("windows")) {
+            issues.push("OS is windows but User-Agent does not mention Windows")
+        }
+        if (plat_low != "win32") {
+            issues.push("OS is windows but platform is '${fp.platform}' (expected Win32)")
+        }
+        if (gpu_low.contains("apple metal") || gpu_low.contains("mesa")) {
+            issues.push("OS is windows but WebGL renderer looks like macOS/Linux GPU")
+        }
+    } else if (fp.os == "macos") {
+        if (!ua_low.contains("macintosh") && !ua_low.contains("mac os x")) {
+            issues.push("OS is macos but User-Agent does not mention Macintosh/Mac OS X")
+        }
+        if (plat_low != "macintel") {
+            issues.push("OS is macos but platform is '${fp.platform}' (expected MacIntel)")
+        }
+        if (gpu_low.contains("direct3d11") || gpu_low.contains("mesa")) {
+            issues.push("OS is macos but WebGL renderer looks like Direct3D/Mesa GPU")
+        }
+    } else if (fp.os == "linux") {
+        if (!ua_low.contains("linux")) {
+            issues.push("OS is linux but User-Agent does not mention Linux")
+        }
+        if (!plat_low.contains("linux")) {
+            issues.push("OS is linux but platform is '${fp.platform}' (expected Linux x86_64)")
+        }
+        if (gpu_low.contains("direct3d11") || gpu_low.contains("apple metal")) {
+            issues.push("OS is linux but WebGL renderer looks like Direct3D/Apple Metal")
+        }
+    } else {
+        issues.push("Unknown OS family '${fp.os}' (expected windows, macos, or linux)")
+    }
+
+    let ver_tok = "chrome/${fp.browser_version}."
+    if (!fp.browser_version.is_empty() && !ua_low.contains(ver_tok)) {
+        warnings.push("User-Agent major version does not match browser_version=${fp.browser_version}")
+    }
+    if (fp.screen_w < 800 || fp.screen_h < 600) {
+        issues.push("Screen dimensions ${fp.screen_w}x${fp.screen_h} are unusually small")
+    }
+    if (fp.hardware_concurrency == 0 || fp.hardware_concurrency > 128) {
+        issues.push("Invalid hardware_concurrency=${fp.hardware_concurrency}")
+    }
+    if (fp.device_memory_gb == 0 || fp.device_memory_gb > 256) {
+        issues.push("Invalid device_memory_gb=${fp.device_memory_gb}")
+    }
+    if (fp.webrtc_mode != "disable_non_proxied_udp" && fp.webrtc_mode != "default_public_interface_only" && fp.webrtc_mode != "default") {
+        issues.push("Unknown webrtc_mode '${fp.webrtc_mode}'")
+    }
+    if (fp.webrtc_mode == "default" && !profile.proxy_id.is_empty()) {
+        warnings.push("Proxy attached while webrtc_mode=default may leak local IP via WebRTC")
+    }
+    if (fp.timezone.trim().is_empty()) {
+        warnings.push("Timezone is empty")
+    }
+    if (fp.locale.trim().is_empty()) {
+        warnings.push("Locale is empty")
+    }
+    if (profile.user_data_dir.trim().is_empty()) {
+        warnings.push("user_data_dir is empty (will be assigned under vault/profiles/)")
+    }
+    if (has_control_chars(fp.user_agent)) {
+        issues.push("User-Agent contains control characters")
+    }
+
+    let penalty = (issues.len() * 25) + (warnings.len() * 8)
+    let final_score = if (penalty >= 100) { 0u64 } else { 100u64 - penalty }
+
+    CoherenceReport {
+        profile_id: profile.id.clone(),
+        coherent: issues.is_empty(),
+        score: final_score,
+        issues: issues,
+        warnings: warnings,
+    }
+}

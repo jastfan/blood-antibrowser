@@ -1,0 +1,248 @@
+namespace core
+
+/// Fixed fallback SipHash key used only inside pure tests or when OS random is unavailable.
+pub fn default_hash_key() -> std.crypto.SipKey {
+    std.crypto.SipKey.from_bytes([
+        0x42u8, 0x6cu8, 0x6fu8, 0x6fu8, 0x64u8, 0x53u8, 0x6bu8, 0x69u8,
+        0x6eu8, 0x30u8, 0x31u8, 0x30u8, 0x73u8, 0x61u8, 0x66u8, 0x65u8,
+    ])
+}
+
+/// Convert ASCII uppercase letters to lowercase.
+pub fn lower_ascii(s: str) -> str {
+    let out = std.bytes.Bytes.new()
+    let i: u64 = 0
+    while (i < s.len()) {
+        let b = s.byte(i)
+        if (b >= 65u8 && b <= 90u8) { out.push_byte(b + 32u8) } else { out.push_byte(b) }
+        i += 1
+    }
+    out.to_str() catch { std.Malformed => s.clone() }
+}
+
+/// Convert ASCII lowercase letters to uppercase.
+pub fn upper_ascii(s: str) -> str {
+    let out = std.bytes.Bytes.new()
+    let i: u64 = 0
+    while (i < s.len()) {
+        let b = s.byte(i)
+        if (b >= 97u8 && b <= 122u8) { out.push_byte(b - 32u8) } else { out.push_byte(b) }
+        i += 1
+    }
+    out.to_str() catch { std.Malformed => s.clone() }
+}
+
+/// Normalize an arbitrary label into a safe filesystem/URL identifier slug.
+pub fn safe_id(raw: str) -> str {
+    let low = lower_ascii(raw.trim())
+    let out = std.bytes.Bytes.new()
+    let prev_dash = false
+    let i: u64 = 0
+    while (i < low.len()) {
+        let b = low.byte(i)
+        let ok = (b >= 97u8 && b <= 122u8) || (b >= 48u8 && b <= 57u8)
+        if (ok) {
+            out.push_byte(b)
+            prev_dash = false
+        } else if (!prev_dash && out.len() > 0) {
+            out.push_byte(45u8)
+            prev_dash = true
+        }
+        i += 1
+    }
+    let s = out.to_str() catch { std.Malformed => "profile" }
+    while (s.ends_with("-")) {
+        s = s[0..(s.len() - 1)].clone()
+    }
+    if (s.is_empty()) { "profile" } else { s }
+}
+
+/// Check whether a string contains ASCII control characters or newlines.
+pub fn has_control_chars(s: str) -> bool {
+    let i: u64 = 0
+    while (i < s.len()) {
+        let b = s.byte(i)
+        if (b < 32u8 || b == 127u8) { return true }
+        i += 1
+    }
+    false
+}
+
+/// Parse an unsigned integer string safely without trapping.
+pub fn parse_u64_opt(raw: str) -> Option<u64> {
+    let s = raw.trim()
+    if (s.is_empty()) { return .None }
+    let v = std.num.parse_u64(s) catch {
+        std.Malformed { .. } => return .None
+        std.Overflow { .. } => return .None
+    }
+    .Some(v)
+}
+
+/// Parse a signed integer string safely without trapping.
+pub fn parse_i64_opt(raw: str) -> Option<i64> {
+    let s = raw.trim()
+    if (s.is_empty()) { return .None }
+    let neg = false
+    let start: u64 = 0
+    if (s.starts_with("-")) {
+        neg = true
+        start = 1
+    } else if (s.starts_with("+")) {
+        start = 1
+    }
+    let mag_s = s[start..s.len()].clone()
+    match parse_u64_opt(mag_s) {
+        .Some(mag) => {
+            if (mag > 9223372036854775807u64) { return .None }
+            let val = mag.to_i64()
+            if (neg) { .Some(0i64 - val) } else { .Some(val) }
+        }
+        .None => .None
+    }
+}
+
+/// Parse an IPv4 dotted-quad string into a host-order `u32`.
+pub fn parse_ipv4_u32(host: str) -> Option<u32> {
+    let s = host.trim()
+    if (lower_ascii(s) == "localhost") { return .Some(0x7f00_0001u32) }
+    let parts = s.split(".")
+    if (parts.len() != 4) { return .None }
+    let out: u32 = 0
+    let i: u64 = 0
+    while (i < 4) {
+        let seg = parts.get_cloned(i) ?? ""
+        if (seg.is_empty() || seg.len() > 3) { return .None }
+        let n = parse_u64_opt(seg) ?? return .None
+        if (n > 255) { return .None }
+        out = (out << 8) | n.to_u32()
+        i += 1
+    }
+    .Some(out)
+}
+
+/// Append a JSON-escaped string (including surrounding double quotes) to `out`.
+pub fn push_json_str(mut out: std.bytes.Bytes, s: str) {
+    out.push_byte(34u8)
+    let i: u64 = 0
+    while (i < s.len()) {
+        let b = s.byte(i)
+        if (b == 34u8) { out.push_str("\\\"") }
+        else if (b == 92u8) { out.push_str("\\\\") }
+        else if (b == 10u8) { out.push_str("\\n") }
+        else if (b == 13u8) { out.push_str("\\r") }
+        else if (b == 9u8) { out.push_str("\\t") }
+        else if (b < 32u8) { out.push_byte(32u8) }
+        else { out.push_byte(b) }
+        i += 1
+    }
+    out.push_byte(34u8)
+}
+
+/// Return a JSON-quoted string literal.
+pub fn json_quote(s: str) -> str {
+    let out = std.bytes.Bytes.new()
+    push_json_str(mut out, s)
+    out.to_str() catch { std.Malformed => "\"\"" }
+}
+
+/// Extract a string field value from a flat or nested JSON object string.
+pub fn json_field_str(json: str, key: str) -> Option<str> {
+    let pat = "\"$key\""
+    let search_from: u64 = 0
+    while (search_from < json.len()) {
+        let tail = json[search_from..json.len()].clone()
+        let rel = tail.find(pat) catch { std.NotFound => return .None }
+        let p = search_from + rel
+        let i = p + pat.len()
+        while (i < json.len() && is_ws(json.byte(i))) { i += 1 }
+        if (i < json.len() && json.byte(i) == 58u8) {
+            i += 1
+            while (i < json.len() && is_ws(json.byte(i))) { i += 1 }
+            if (i >= json.len() || json.byte(i) != 34u8) { return .None }
+            i += 1
+            let out = std.bytes.Bytes.new()
+            while (i < json.len()) {
+                let b = json.byte(i)
+                if (b == 92u8 && i + 1 < json.len()) {
+                    let nb = json.byte(i + 1)
+                    if (nb == 110u8) { out.push_byte(10u8) }
+                    else if (nb == 114u8) { out.push_byte(13u8) }
+                    else if (nb == 116u8) { out.push_byte(9u8) }
+                    else { out.push_byte(nb) }
+                    i += 2
+                } else if (b == 34u8) {
+                    return .Some(out.to_str() catch { std.Malformed => return .None })
+                } else {
+                    out.push_byte(b)
+                    i += 1
+                }
+            }
+            return .None
+        }
+        search_from = p + pat.len()
+    }
+    .None
+}
+
+/// Extract an unsigned integer field value from a JSON object string.
+pub fn json_field_u64(json: str, key: str) -> Option<u64> {
+    let pat = "\"$key\""
+    let p = json.find(pat) catch { std.NotFound => return .None }
+    let i = p + pat.len()
+    while (i < json.len() && is_ws(json.byte(i))) { i += 1 }
+    if (i >= json.len() || json.byte(i) != 58u8) { return .None }
+    i += 1
+    while (i < json.len() && is_ws(json.byte(i))) { i += 1 }
+    if (i >= json.len()) { return .None }
+    let start = i
+    while (i < json.len() && json.byte(i) >= 48u8 && json.byte(i) <= 57u8) { i += 1 }
+    if (i == start) { return .None }
+    parse_u64_opt(json[start..i].clone())
+}
+
+/// Extract a boolean field value from a JSON object string.
+pub fn json_field_bool(json: str, key: str) -> Option<bool> {
+    let pat = "\"$key\""
+    let p = json.find(pat) catch { std.NotFound => return .None }
+    let i = p + pat.len()
+    while (i < json.len() && is_ws(json.byte(i))) { i += 1 }
+    if (i >= json.len() || json.byte(i) != 58u8) { return .None }
+    i += 1
+    while (i < json.len() && is_ws(json.byte(i))) { i += 1 }
+    let tail = json[i..json.len()].clone()
+    if (tail.starts_with("true")) { .Some(true) }
+    else if (tail.starts_with("false")) { .Some(false) }
+    else { .None }
+}
+
+priv fn is_ws(b: u8) -> bool {
+    b == 32u8 || b == 9u8 || b == 10u8 || b == 13u8
+}
+
+/// Join a slice of strings with `sep`.
+pub fn join_str(items: Vec<str>, sep: str) -> str {
+    let out = std.bytes.Bytes.new()
+    let i: u64 = 0
+    while (i < items.len()) {
+        if (i > 0) { out.push_str(sep) }
+        out.push_str(items.get_cloned(i) ?? "")
+        i += 1
+    }
+    out.to_str() catch { std.Malformed => "<invalid-utf8>" }
+}
+
+/// Deterministic xorshift64 PRNG step.
+pub fn xorshift64(state: u64) -> u64 {
+    let x = if (state == 0) { 0x9e37_79b9_7f4a_7c15u64 } else { state }
+    x = x ^ (x << 13)
+    x = x ^ (x >> 7)
+    x = x ^ (x << 17)
+    x
+}
+
+/// Basic HTTP(S) URL syntax check.
+pub fn is_valid_http_url(url: str) -> bool {
+    let s = url.trim()
+    (s.starts_with("http://") || s.starts_with("https://")) && !has_control_chars(s) && s.len() > 10
+}

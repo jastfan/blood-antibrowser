@@ -1,0 +1,188 @@
+namespace core
+
+/// Build a keyed SipHash map of ISO country codes to coherent timezone/locale/language hints.
+pub fn geo_table(key: std.crypto.SipKey) -> std.SecureMap<str, GeoHint> {
+    let m: std.SecureMap<str, GeoHint> = std.SecureMap.with_key(key)
+    m.insert("US", GeoHint { country: "US", timezone: "America/New_York", locale: "en-US", languages: "en-US,en" })
+    m.insert("CA", GeoHint { country: "CA", timezone: "America/Toronto", locale: "en-CA", languages: "en-CA,en,fr-CA" })
+    m.insert("GB", GeoHint { country: "GB", timezone: "Europe/London", locale: "en-GB", languages: "en-GB,en" })
+    m.insert("UK", GeoHint { country: "GB", timezone: "Europe/London", locale: "en-GB", languages: "en-GB,en" })
+    m.insert("DE", GeoHint { country: "DE", timezone: "Europe/Berlin", locale: "de-DE", languages: "de-DE,de,en" })
+    m.insert("FR", GeoHint { country: "FR", timezone: "Europe/Paris", locale: "fr-FR", languages: "fr-FR,fr,en" })
+    m.insert("NL", GeoHint { country: "NL", timezone: "Europe/Amsterdam", locale: "nl-NL", languages: "nl-NL,nl,en" })
+    m.insert("ES", GeoHint { country: "ES", timezone: "Europe/Madrid", locale: "es-ES", languages: "es-ES,es,en" })
+    m.insert("IT", GeoHint { country: "IT", timezone: "Europe/Rome", locale: "it-IT", languages: "it-IT,it,en" })
+    m.insert("JP", GeoHint { country: "JP", timezone: "Asia/Tokyo", locale: "ja-JP", languages: "ja-JP,ja,en" })
+    m.insert("KR", GeoHint { country: "KR", timezone: "Asia/Seoul", locale: "ko-KR", languages: "ko-KR,ko,en" })
+    m.insert("SG", GeoHint { country: "SG", timezone: "Asia/Singapore", locale: "en-SG", languages: "en-SG,en,zh-SG" })
+    m.insert("IN", GeoHint { country: "IN", timezone: "Asia/Kolkata", locale: "en-IN", languages: "en-IN,en,hi-IN" })
+    m.insert("AU", GeoHint { country: "AU", timezone: "Australia/Sydney", locale: "en-AU", languages: "en-AU,en" })
+    m.insert("BR", GeoHint { country: "BR", timezone: "America/Sao_Paulo", locale: "pt-BR", languages: "pt-BR,pt,en" })
+    m.insert("HK", GeoHint { country: "HK", timezone: "Asia/Hong_Kong", locale: "zh-HK", languages: "zh-HK,zh,en" })
+    m.insert("TW", GeoHint { country: "TW", timezone: "Asia/Taipei", locale: "zh-TW", languages: "zh-TW,zh,en" })
+    m.insert("SE", GeoHint { country: "SE", timezone: "Europe/Stockholm", locale: "sv-SE", languages: "sv-SE,sv,en" })
+    m.insert("CH", GeoHint { country: "CH", timezone: "Europe/Zurich", locale: "de-CH", languages: "de-CH,de,fr-CH,en" })
+    m.insert("PL", GeoHint { country: "PL", timezone: "Europe/Warsaw", locale: "pl-PL", languages: "pl-PL,pl,en" })
+    m
+}
+
+/// Look up timezone/locale hint for a 2-letter ISO country code.
+pub fn lookup_geo(country: str, key: std.crypto.SipKey) -> Option<GeoHint> {
+    let table = geo_table(key)
+    let code = upper_ascii(country.trim())
+    table.get_cloned_str(code)
+}
+
+/// Parse common proxy formats:
+/// - `scheme://user:pass@host:port`
+/// - `scheme://host:port`
+/// - `host:port:user:pass`
+/// - `host:port`
+pub fn parse_proxy_string(raw: str, id_hint: str, country_hint: str, key: std.crypto.SipKey) -> Result<ProxyConfig, str> {
+    let s = raw.trim()
+    if (s.is_empty()) { return .Err("proxy string is empty") }
+    if (has_control_chars(s)) { return .Err("proxy string contains control characters") }
+
+    let scheme = "http"
+    let rest = s.clone()
+    let scheme_pos: Option<u64> = .Some(s.find("://") catch { std.NotFound => 999999u64 })
+    match scheme_pos {
+        .Some(idx) => {
+            if (idx < s.len()) {
+                scheme = lower_ascii(s[0..idx].clone())
+                rest = s[(idx + 3)..s.len()].clone()
+            }
+        }
+        .None => ()
+    }
+    if (scheme != "http" && scheme != "https" && scheme != "socks5" && scheme != "socks4") {
+        return .Err("unsupported proxy scheme '$scheme'")
+    }
+    // Strip any trailing path slash.
+    let sl = rest.find("/") catch { std.NotFound => rest.len() }
+    if (sl < rest.len()) {
+        rest = rest[0..sl].clone()
+    }
+
+    let user = ""
+    let pass = ""
+    let host_port = rest.clone()
+
+    let at = rest.find("@") catch { std.NotFound => rest.len() }
+    if (at < rest.len()) {
+        let auth = rest[0..at].clone()
+        host_port = rest[(at + 1)..rest.len()].clone()
+        let col = auth.find(":") catch { std.NotFound => auth.len() }
+        if (col < auth.len()) {
+            user = auth[0..col].clone()
+            pass = auth[(col + 1)..auth.len()].clone()
+        } else {
+            user = auth
+        }
+    }
+
+    let parts = host_port.split(":")
+    let host = ""
+    let port_str = ""
+    if (parts.len() == 2) {
+        host = parts.get_cloned(0) ?? ""
+        port_str = parts.get_cloned(1) ?? ""
+    } else if (parts.len() == 4 && user.is_empty()) {
+        host = parts.get_cloned(0) ?? ""
+        port_str = parts.get_cloned(1) ?? ""
+        user = parts.get_cloned(2) ?? ""
+        pass = parts.get_cloned(3) ?? ""
+    } else {
+        return .Err("expected host:port, host:port:user:pass, or scheme://[user:pass@]host:port")
+    }
+
+    host = host.trim()
+    if (host.is_empty()) { return .Err("proxy host is empty") }
+    let port_u64 = parse_u64_opt(port_str) ?? return .Err("invalid proxy port '$port_str'")
+    if (port_u64 == 0 || port_u64 > 65535) { return .Err("proxy port out of range (1..65535)") }
+
+    let cc = upper_ascii(country_hint.trim())
+    let tz = ""
+    let loc = ""
+    if (!cc.is_empty()) {
+        match lookup_geo(cc, key) {
+            .Some(g) => {
+                tz = g.timezone
+                loc = g.locale
+            }
+            .None => ()
+        }
+    }
+
+    let pid = if (id_hint.trim().is_empty()) { safe_id("$scheme-$host-$port_u64") } else { safe_id(id_hint) }
+    .Ok(ProxyConfig {
+        id: pid,
+        label: "$host:$port_u64",
+        scheme: scheme,
+        host: host,
+        port: port_u64.to_u16(),
+        username: user,
+        password: pass,
+        country: cc,
+        timezone: tz,
+        locale: loc,
+        status: "untested",
+        latency_ms: 0,
+    })
+}
+
+/// Format a proxy URL suitable for `--proxy-server` (without credentials) or full URL.
+pub fn format_proxy_url(px: ProxyConfig, include_auth: bool) -> str {
+    if (px.host.trim().is_empty() || px.port == 0) { return "" }
+    if (include_auth && !px.username.is_empty()) {
+        if (!px.password.is_empty()) {
+            return "${px.scheme}://${px.username}:${px.password}@${px.host}:${px.port}"
+        }
+        return "${px.scheme}://${px.username}@${px.host}:${px.port}"
+    }
+    "${px.scheme}://${px.host}:${px.port}"
+}
+
+/// Format a redacted proxy string safe for logs and UI summaries.
+pub fn redact_proxy_url(px: ProxyConfig) -> str {
+    if (px.host.trim().is_empty() || px.port == 0) { return "" }
+    if (!px.username.is_empty()) {
+        return "${px.scheme}://${px.username}:***@${px.host}:${px.port}"
+    }
+    "${px.scheme}://${px.host}:${px.port}"
+}
+
+/// Align a profile's timezone, locale, and languages to its attached proxy's country/geo fields.
+pub fn align_profile_to_proxy(profile: Profile, px: ProxyConfig, key: std.crypto.SipKey) -> Profile {
+    let fp = profile.fingerprint.clone()
+    let tz = px.timezone.trim()
+    let loc = px.locale.trim()
+    let langs = ""
+    if (!px.country.trim().is_empty()) {
+        match lookup_geo(px.country, key) {
+            .Some(g) => {
+                if (tz.is_empty()) { tz = g.timezone }
+                if (loc.is_empty()) { loc = g.locale }
+                langs = g.languages
+            }
+            .None => ()
+        }
+    }
+    if (!tz.is_empty()) { fp.timezone = tz }
+    if (!loc.is_empty()) {
+        let loc_copy = loc.clone()
+        fp.locale = loc_copy.clone()
+        fp.languages = if (!langs.is_empty()) {
+            langs
+        } else if (loc_copy.contains("-")) {
+            let base = loc_copy.split("-").get_cloned(0) ?? "en"
+            "$loc_copy,$base"
+        } else {
+            loc_copy
+        }
+    }
+    let next = profile.clone()
+    next.fingerprint = fp
+    next.proxy_id = px.id.clone()
+    next
+}

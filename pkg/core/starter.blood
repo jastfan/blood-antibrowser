@@ -1,0 +1,127 @@
+namespace core
+
+/// Create a starter local vault with 3 coherent isolated profiles across Windows, macOS, and Linux.
+pub fn starter_vault(profiles_root: str) -> Vault {
+    let fp_win = generate_fingerprint("windows", 104729u64, "en-US", "America/New_York")
+    let fp_mac = generate_fingerprint("macos", 224737u64, "en-GB", "Europe/London")
+    let fp_lin = generate_fingerprint("linux", 350377u64, "de-DE", "Europe/Berlin")
+
+    let p_win = Profile {
+        id: "us-shop-01",
+        name: "US Research Chrome",
+        group: "research",
+        tags: ["windows", "en-us", "shopping"],
+        notes: "Primary Windows x64 isolated profile with WebRTC leak guard enabled.",
+        kernel: "auto",
+        user_data_dir: "$profiles_root/us-shop-01",
+        cdp_port: 9222u16,
+        proxy_id: "",
+        fingerprint: fp_win,
+        cookies: [
+            CookieEntry {
+                name: "bs_session",
+                value: "demo-win-01",
+                domain: ".example.com",
+                path: "/",
+                secure: true,
+                http_only: true,
+                same_site: "Lax",
+                expires: 1893456000i64,
+            },
+        ],
+        bookmarks: [
+            Bookmark { title: "Example", url: "https://example.com", folder: "Work" },
+            Bookmark { title: "BrowserLeaks", url: "https://browserleaks.com", folder: "Checks" },
+        ],
+        totp: [
+            TotpAccount {
+                label: "demo@example.com",
+                issuer: "BloodSkinDemo",
+                secret_b32: "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ",
+                digits: 6u64,
+                period: 30u64,
+            },
+        ],
+        warmup_urls: ["https://example.com"],
+        last_launched_s: 0i64,
+        status: "stopped",
+        pid: 0u64,
+    }
+
+    let p_mac = Profile {
+        id: "uk-social-02",
+        name: "UK Social macOS",
+        group: "social",
+        tags: ["macos", "en-gb", "metal"],
+        notes: "Coherent Apple Silicon Metal renderer persona for UK locale sessions.",
+        kernel: "chrome",
+        user_data_dir: "$profiles_root/uk-social-02",
+        cdp_port: 9223u16,
+        proxy_id: "",
+        fingerprint: fp_mac,
+        cookies: [],
+        bookmarks: [
+            Bookmark { title: "Example UK", url: "https://example.com", folder: "Social" },
+        ],
+        totp: [],
+        warmup_urls: ["https://example.com"],
+        last_launched_s: 0i64,
+        status: "stopped",
+        pid: 0u64,
+    }
+
+    let p_lin = Profile {
+        id: "eu-agent-03",
+        name: "EU Headless Agent",
+        group: "agents",
+        tags: ["linux", "de-de", "blood-browser"],
+        notes: "Automation profile targeting local Blood Browser CDP or Chromium.",
+        kernel: "blood-browser",
+        user_data_dir: "$profiles_root/eu-agent-03",
+        cdp_port: 9224u16,
+        proxy_id: "",
+        fingerprint: fp_lin,
+        cookies: [],
+        bookmarks: [
+            Bookmark { title: "Docs", url: "https://example.org", folder: "Agents" },
+        ],
+        totp: [],
+        warmup_urls: ["https://example.org"],
+        last_launched_s: 0i64,
+        status: "stopped",
+        pid: 0u64,
+    }
+
+    let demo_px = ProxyConfig {
+        id: "local-demo-us",
+        label: "Local Demo Proxy (placeholder)",
+        scheme: "http",
+        host: "127.0.0.1",
+        port: 8899u16,
+        username: "",
+        password: "",
+        country: "US",
+        timezone: "America/New_York",
+        locale: "en-US",
+        status: "untested",
+        latency_ms: 0u64,
+    }
+
+    Vault {
+        version: 1u64,
+        profiles: [p_win, p_mac, p_lin],
+        proxies: [demo_px],
+        groups: ["default", "research", "social", "agents"],
+        schedules: [
+            ScheduleTask {
+                id: "daily-warmup-us",
+                name: "Daily US Warmup",
+                profile_id: "us-shop-01",
+                action: "warmup",
+                cron: "0 9 * * *",
+                enabled: true,
+                last_run_s: 0i64,
+            },
+        ],
+    }
+}

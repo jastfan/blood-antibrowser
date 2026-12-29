@@ -1,0 +1,167 @@
+namespace core
+
+test "coherent fingerprints pass across windows macos and linux" {
+    let os_list = ["windows", "macos", "linux"]
+    for os_name in os_list {
+        let fp = generate_fingerprint(os_name, 777u64, "en-US", "America/New_York")
+        let prof = Profile { id: "p-$os_name", name: "Test", user_data_dir: "profiles/p-$os_name", fingerprint: fp }
+        let report = check_coherence(prof)
+        assert report.coherent
+        assert report.score == 100u64
+        assert report.issues.is_empty()
+    }
+}
+
+test "coherence checker flags mismatched ua and gpu" {
+    let fp = generate_fingerprint("macos", 99u64, "en-US", "America/New_York")
+    fp.platform = "Win32"
+    fp.webgl_renderer = "ANGLE (NVIDIA, Direct3D11)"
+    let prof = Profile { id: "bad", name: "Bad", user_data_dir: "profiles/bad", fingerprint: fp }
+    let report = check_coherence(prof)
+    assert !report.coherent
+    assert report.issues.len() >= 2
+}
+
+test "proxy parser handles all four formats and redacts password" {
+    let key = default_hash_key()
+    let p1 = match parse_proxy_string("http://alice:s3cr3t@10.0.0.2:8080", "", "DE", key) {
+        .Ok(x) => x
+        .Err(_) => {
+            assert false
+            ProxyConfig {}
+        }
+    }
+    assert p1.scheme == "http"
+    assert p1.host == "10.0.0.2"
+    assert p1.port == 8080u16
+    assert p1.username == "alice"
+    assert p1.password == "s3cr3t"
+    assert p1.timezone == "Europe/Berlin"
+    assert p1.locale == "de-DE"
+    assert redact_proxy_url(p1) == "http://alice:***@10.0.0.2:8080"
+
+    let p2 = match parse_proxy_string("127.0.0.1:9050:bob:pw99", "p2", "JP", key) {
+        .Ok(x) => x
+        .Err(_) => {
+            assert false
+            ProxyConfig {}
+        }
+    }
+    assert p2.host == "127.0.0.1"
+    assert p2.port == 9050u16
+    assert p2.username == "bob"
+    assert p2.timezone == "Asia/Tokyo"
+
+    let p3 = match parse_proxy_string("socks5://192.168.1.5:1080", "", "", key) {
+        .Ok(x) => x
+        .Err(_) => {
+            assert false
+            ProxyConfig {}
+        }
+    }
+    assert p3.scheme == "socks5"
+    assert p3.port == 1080u16
+
+    let p4 = match parse_proxy_string("127.0.0.1:3128", "", "", key) {
+        .Ok(x) => x
+        .Err(_) => {
+            assert false
+            ProxyConfig {}
+        }
+    }
+    assert p4.scheme == "http"
+    assert p4.port == 3128u16
+}
+
+test "totp matches official RFC 6238 SHA-1 vectors" {
+    // Secret "12345678901234567890" encoded in Base32.
+    let secret = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"
+    let c59_8 = match compute_totp_code(secret, 59i64, 8u64, 30u64) {
+        .Ok(t) => t
+        .Err(_) => {
+            assert false
+            TotpCode {}
+        }
+    }
+    assert c59_8.code == "94287082"
+    assert c59_8.remaining_s == 1u64
+
+    let c59_6 = match compute_totp_code(secret, 59i64, 6u64, 30u64) {
+        .Ok(t) => t
+        .Err(_) => {
+            assert false
+            TotpCode {}
+        }
+    }
+    assert c59_6.code == "287082"
+
+    let c111_8 = match compute_totp_code(secret, 1111111109i64, 8u64, 30u64) {
+        .Ok(t) => t
+        .Err(_) => {
+            assert false
+            TotpCode {}
+        }
+    }
+    assert c111_8.code == "07081804"
+}
+
+test "otpauth parser decodes secret issuer digits and period" {
+    let uri = "otpauth://totp/BloodSkin:alice?secret=JBSWY3DPEHPK3PXP&issuer=BloodSkin&digits=6&period=30"
+    let acct = match parse_otpauth(uri) {
+        .Ok(a) => a
+        .Err(_) => {
+            assert false
+            TotpAccount {}
+        }
+    }
+    assert acct.issuer == "BloodSkin"
+    assert acct.secret_b32 == "JBSWY3DPEHPK3PXP"
+    assert acct.digits == 6u64
+    assert acct.period == 30u64
+}
+
+test "starter vault validates and aligns proxy geo cleanly" {
+    let key = default_hash_key()
+    let v = starter_vault("profiles")
+    let diags = validate_vault(v, key)
+    assert count_errors(diags) == 0u64
+    let stats = compute_stats(v)
+    assert stats.profiles == 3u64
+    assert stats.coherent_profiles == 3u64
+
+    let px = match parse_proxy_string("http://127.0.0.1:8088", "jp-1", "JP", key) {
+        .Ok(x) => x
+        .Err(_) => {
+            assert false
+            ProxyConfig {}
+        }
+    }
+    let p0 = v.profiles.get_cloned(0) ?? Profile {}
+    let aligned = align_profile_to_proxy(p0, px, key)
+    assert aligned.fingerprint.timezone == "Asia/Tokyo"
+    assert aligned.fingerprint.locale == "ja-JP"
+    assert aligned.proxy_id == "jp-1"
+}
+
+test "netscape cookie export and parse roundtrip" {
+    let cookies: Vec<CookieEntry> = [
+        CookieEntry {
+            name: "sid",
+            value: "abc123",
+            domain: ".example.com",
+            path: "/",
+            secure: true,
+            http_only: false,
+            same_site: "Lax",
+            expires: 1893456000i64,
+        },
+    ]
+    let txt = cookies_to_netscape(cookies)
+    let parsed = parse_netscape_cookies(txt)
+    assert parsed.len() == 1
+    let c0 = parsed.get_cloned(0) ?? CookieEntry {}
+    assert c0.name == "sid"
+    assert c0.value == "abc123"
+    assert c0.domain == ".example.com"
+    assert c0.secure
+}

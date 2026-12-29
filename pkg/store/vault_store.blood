@@ -1,0 +1,135 @@
+namespace store
+
+/// Return parent directory of a file path (handles `/` and `\`).
+pub fn parent_dir(path: str) -> str {
+    let i: u64 = path.len()
+    while (i > 0) {
+        let idx = i - 1
+        let b = path.byte(idx)
+        if (b == 47u8 || b == 92u8) {
+            if (idx == 0) { return "/" }
+            return path[0..idx].clone()
+        }
+        i -= 1
+    }
+    "."
+}
+
+/// Join two path segments cleanly with `/`.
+pub fn join_path(base: str, leaf: str) -> str {
+    let b = base.trim()
+    let l = leaf.trim()
+    if (b.is_empty() || b == ".") { return l.clone() }
+    if (b.ends_with("/") || b.ends_with("\\")) { return "$b$l" }
+    "$b/$l"
+}
+
+/// Load a `Vault` from a pretty JSON file.
+pub fn load_vault(path: str) -> core.Vault needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let raw = std.sys.Fs.read_text(path)?
+    std.json.decode<core.Vault>(raw)?
+}
+
+/// Save a `Vault` as pretty-printed JSON, creating its parent directory if needed.
+pub fn save_vault(path: str, vault: core.Vault) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let dir = parent_dir(path)
+    if (!dir.is_empty() && dir != ".") {
+        std.sys.Fs.make_dir_all(dir)?
+    }
+    let body = std.json.encode_pretty(vault)
+    std.sys.write_text(path, body)?
+}
+
+/// Ensure an isolated browser profile directory exists and persist its `profile-meta.json`.
+pub fn ensure_profile_dir(profile: core.Profile) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let dir = profile.user_data_dir.trim()
+    if (!dir.is_empty()) {
+        std.sys.Fs.make_dir_all(dir)?
+        let meta_path = join_path(dir, "profile-meta.json")
+        let meta_body = std.json.encode_pretty(profile)
+        std.sys.write_text(meta_path, meta_body)?
+    }
+    dir.clone()
+}
+
+/// Delete an isolated profile directory tree if present.
+pub fn delete_profile_dir(dir: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let clean = dir.trim()
+    if (clean.is_empty() || clean == "." || clean == "/") { return }
+    let ex = std.sys.Fs.exists(clean)?
+    if (ex) {
+        std.sys.Fs.remove_tree(clean)?
+    }
+}
+
+/// Export a profile's cookies to a Netscape TSV `cookies.txt` or `.json` file.
+pub fn export_cookies_file(path: str, cookies: Vec<core.CookieEntry>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let dir = parent_dir(path)
+    if (!dir.is_empty() && dir != ".") {
+        std.sys.Fs.make_dir_all(dir)?
+    }
+    let low = core.lower_ascii(path)
+    let body = if (low.ends_with(".json")) {
+        std.json.encode_pretty(cookies)
+    } else {
+        core.cookies_to_netscape(cookies)
+    }
+    std.sys.write_text(path, body)?
+}
+
+/// Import cookies from a Netscape TSV `cookies.txt` or `.json` file.
+pub fn import_cookies_file(path: str) -> Vec<core.CookieEntry> needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let raw = std.sys.Fs.read_text(path)?
+    let trimmed = raw.trim()
+    if (trimmed.starts_with("[")) {
+        return std.json.decode<Vec<core.CookieEntry>>(trimmed)?
+    }
+    core.parse_netscape_cookies(raw)
+}
+
+/// Copy cookies (optionally filtered by domain substring) from source profile into destination profile.
+pub fn copy_cookies_between(mut vault: core.Vault, from_id: str, to_id: str, domain_filter: str) -> Result<u64, str> {
+    let src_idx = core.find_profile_index(vault, from_id) ?? return .Err("source profile '$from_id' not found")
+    let dst_idx = core.find_profile_index(vault, to_id) ?? return .Err("target profile '$to_id' not found")
+    let src = vault.profiles.get_cloned(src_idx) ?? return .Err("source profile unavailable")
+    let dst = vault.profiles.get_cloned(dst_idx) ?? return .Err("target profile unavailable")
+    let filt = core.lower_ascii(domain_filter.trim())
+    let copied: u64 = 0
+    for ck in src.cookies {
+        let dom_low = core.lower_ascii(ck.domain)
+        if (!filt.is_empty() && !dom_low.contains(filt)) { continue }
+        let replaced = false
+        let next_list: Vec<core.CookieEntry> = []
+        for existing in dst.cookies {
+            if (existing.name == ck.name && core.lower_ascii(existing.domain) == dom_low && existing.path == ck.path) {
+                next_list.push(ck.clone())
+                replaced = true
+            } else {
+                next_list.push(existing.clone())
+            }
+        }
+        if (!replaced) { next_list.push(ck.clone()) }
+        dst.cookies = next_list
+        copied += 1
+    }
+    vault.profiles[dst_idx] = dst
+    .Ok(copied)
+}
+
+/// Write a full backup snapshot of the vault to `backup_path`.
+pub fn backup_vault(backup_path: str, vault: core.Vault) needs { std.sys.Fs } fails { std.sys.IoError } {
+    save_vault(backup_path, vault)?
+}
+
+/// Initialize a new vault file and create isolated profile directories for every starter profile.
+pub fn init_vault_dir(base_dir: str) -> core.Vault needs { std.sys.Fs } fails { std.sys.IoError } {
+    let profiles_root = join_path(base_dir, "profiles")
+    std.sys.Fs.make_dir_all(profiles_root)?
+    let vault = core.starter_vault(profiles_root)
+    for p in vault.profiles {
+        let _ = ensure_profile_dir(p)?
+    }
+    let vault_path = join_path(base_dir, "vault.json")
+    save_vault(vault_path, vault)?
+    vault
+}
