@@ -6,7 +6,7 @@ param(
 
 $ErrorActionPreference = "Stop"
 New-Item -ItemType Directory -Force -Path $InstallDir | Out-Null
-$Url = "https://github.com/fondpeacecrazy/bloodskin/releases/download/$Version/bloodskin-windows-x86_64.exe"
+$Url = "https://github.com/fondpeacecrazy/blood-antibrowser/releases/download/$Version/bloodskin-windows-x86_64.exe"
 $Out = Join-Path $InstallDir "bloodskin.exe"
 
 Write-Host "Downloading BloodSkin $Version -> $Out"

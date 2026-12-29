@@ -3,12 +3,12 @@
 </p>
 
 <p align="center">
-  <strong>Pure Blood 0.0.25 anti-detect browser control plane</strong> — isolated profiles, coherent fingerprints, proxies, RFC 6238 TOTP 2FA, REST API, offline web console UI, and a 23-tool stdio MCP server in a single <strong>1.142 MB</strong> native binary.
+  <strong>Pure Blood 0.0.25 anti-detect browser control plane</strong> — isolated profiles, coherent fingerprints, proxies, RFC 6238 TOTP 2FA, REST API, offline web console UI, and a 23-tool stdio MCP server in a single <strong>1.146 MB</strong> native binary.
 </p>
 
 <p align="center">
   <img src="https://img.shields.io/badge/Blood-0.0.25-dc1f3a?style=flat-square" alt="Blood 0.0.25" />
-  <img src="https://img.shields.io/badge/Binary-1.142%20MB-16a34a?style=flat-square" alt="Binary size 1.142 MB" />
+  <img src="https://img.shields.io/badge/Binary-1.146%20MB-16a34a?style=flat-square" alt="Binary size 1.142 MB" />
   <img src="https://img.shields.io/badge/Third--Party%20Deps-0-0f172a?style=flat-square" alt="Zero third-party deps" />
   <img src="https://img.shields.io/badge/MCP%20Tools-23-2563eb?style=flat-square" alt="23 MCP tools" />
   <img src="https://img.shields.io/badge/License-MIT-475569?style=flat-square" alt="MIT License" />
@@ -37,7 +37,7 @@ Served directly from the single `bloodskin.exe` binary — zero Node.js, zero Py
 |---|---|---|
 | Language & Runtime | Python + FastAPI + Uvicorn | Pure **Blood `0.0.25`** native binary |
 | Third-party packages | Pip dependency tree | **0** (`std`, `std.json`, `std.crypto`, `std.sys`) |
-| Binary size (Windows x64) | Python env + patched Chromium | **1.142 MB** (`1,197,568 bytes`) |
+| Binary size (Windows x64) | Python env + patched Chromium | **1.146 MB** (`1,202,176 bytes`) |
 | Localhost Console UI | Web dashboard | Self-contained offline HTML/CSS/JS at `/__ui` |
 | 2FA / TOTP | Built-in TOTP helper | Real **RFC 6238 HMAC-SHA1** (`std.crypto.hmac_sha1_into`) |
 | Proxy parsing & probing | Proxy manager | 4 formats, password redaction, SipHash geo-align, DNS+TCP RTT probe |
@@ -51,8 +51,8 @@ Served directly from the single `bloodskin.exe` binary — zero Node.js, zero Py
 ### Option 1 — Build from source (Blood `0.0.25` + Clang 16+)
 
 ```sh
-git clone https://github.com/fondpeacecrazy/bloodskin.git
-cd bloodskin
+git clone https://github.com/fondpeacecrazy/blood-antibrowser.git
+cd blood-antibrowser
 blood check
 blood lint
 blood test
@@ -63,12 +63,12 @@ blood build bloodskin.main -o bloodskin.exe
 
 **Windows (PowerShell):**
 ```powershell
-irm https://raw.githubusercontent.com/fondpeacecrazy/bloodskin/main/install.ps1 | iex
+irm https://raw.githubusercontent.com/fondpeacecrazy/blood-antibrowser/main/install.ps1 | iex
 ```
 
 **Linux / macOS:**
 ```sh
-curl -fsSL https://raw.githubusercontent.com/fondpeacecrazy/bloodskin/main/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/fondpeacecrazy/blood-antibrowser/main/install.sh | sh
 ```
 
 ### Run the Demo
@@ -155,7 +155,7 @@ See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for capability boundaries and
 - `blood check` → `ok: check` (`27` `.blood` files including manifests & tests, `4,129` lines)
 - `blood lint` → `ok: 0 lint findings`
 - `blood test` → `13/13` passed (`0` failed, `0` skipped), including official RFC 6238 SHA-1 vectors & `MemFs` store tests
-- `blood build bloodskin.main -o bloodskin.exe` → `1.142 MB` (`1,197,568 bytes`, budget `2.0 MB`)
+- `blood build bloodskin.main -o bloodskin.exe` → `1.146 MB` (`1,202,176 bytes`, budget `2.0 MB`)
 - Live E2E suite → **`27/27` passed**: kernel detection (`blood-browser`, Chrome, Edge), vault init/check, profile CRUD/verify/reset/args, 4 proxy formats + live TCP probe, geo-align, RFC 6238 TOTP cross-checked against Python `hmac`, Netscape cookie export/copy/import, live REST API, real Chrome `159.0.8154.113` isolated launch + live CDP `/json/version` probe + PID stop, and strict 23-tool quiet stdio MCP.
 
 ---

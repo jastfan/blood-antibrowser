@@ -101,7 +101,7 @@ pub fn handle_mcp_line(line: str, mut st: State, now_s: i64) -> Option<str> need
                     .None => st.vault.proxies.push(px.clone())
                 }
                 let saved = persist_mcp(st)
-if (!saved) { return .Some(mcp_text_result(id_raw, "failed to save vault.json", true)) }
+                if (!saved) { return .Some(mcp_text_result(id_raw, "failed to save vault.json", true)) }
                 return .Some(mcp_text_result(id_raw, std.json.encode(px), false))
             }
             .Err(msg) => return .Some(mcp_text_result(id_raw, msg, true))
@@ -137,23 +137,45 @@ if (!saved) { return .Some(mcp_text_result(id_raw, "failed to save vault.json", 
         let loc = core.json_field_str(trimmed, "locale") ?? "en-US"
         let tz = core.json_field_str(trimmed, "timezone") ?? "America/New_York"
         let pid = core.safe_id(core.json_field_str(trimmed, "profile_id") ?? pname)
+        match core.find_profile_index(st.vault, pid) {
+            .Some(_) => return .Some(mcp_text_result(id_raw, "profile id '$pid' already exists", true))
+            .None => ()
+        }
+        let proxy_id = core.json_field_str(trimmed, "proxy_id") ?? ""
         st.next_seed = core.xorshift64(st.next_seed)
         let fp = core.generate_fingerprint(os_f, st.next_seed, loc, tz)
         let prof = core.Profile {
             id: pid.clone(),
             name: pname,
-            group: group,
+            group: group.clone(),
             tags: [fp.os.clone()],
             kernel: core.json_field_str(trimmed, "kernel") ?? "auto",
             user_data_dir: store.join_path(st.profiles_root, pid),
             cdp_port: core.next_cdp_port(st.vault),
-            proxy_id: core.json_field_str(trimmed, "proxy_id") ?? "",
+            proxy_id: proxy_id.clone(),
             fingerprint: fp,
             warmup_urls: ["https://example.com"],
         }
+        if (!proxy_id.is_empty()) {
+            match core.find_proxy_index(st.vault, proxy_id) {
+                .Some(pi) => {
+                    match st.vault.proxies.get_cloned(pi) {
+                        .Some(px) => { prof = core.align_profile_to_proxy(prof, px, st.hash_key) }
+                        .None => ()
+                    }
+                }
+                .None => ()
+            }
+        }
+        let _ = store.ensure_profile_dir(prof) catch {
+            std.sys.IoError { .. } => return .Some(mcp_text_result(id_raw, "failed to create profile dir", true))
+        }
+        let g_exists = false
+        for g in st.vault.groups { if (g == group) { g_exists = true } }
+        if (!g_exists && !group.is_empty()) { st.vault.groups.push(group) }
         st.vault.profiles.push(prof.clone())
         let saved = persist_mcp(st)
-if (!saved) { return .Some(mcp_text_result(id_raw, "failed to save vault.json", true)) }
+        if (!saved) { return .Some(mcp_text_result(id_raw, "failed to save vault.json", true)) }
         return .Some(mcp_text_result(id_raw, std.json.encode(prof), false))
     }
     if (tool == "copy_cookies") {
@@ -163,7 +185,7 @@ if (!saved) { return .Some(mcp_text_result(id_raw, "failed to save vault.json", 
         match store.copy_cookies_between(mut st.vault, from_id, to_id, dom) {
             .Ok(n) => {
                 let saved = persist_mcp(st)
-if (!saved) { return .Some(mcp_text_result(id_raw, "failed to save vault.json", true)) }
+                if (!saved) { return .Some(mcp_text_result(id_raw, "failed to save vault.json", true)) }
                 return .Some(mcp_text_result(id_raw, "{\"copied\":$n}", false))
             }
             .Err(msg) => return .Some(mcp_text_result(id_raw, msg, true))
@@ -185,7 +207,7 @@ if (!saved) { return .Some(mcp_text_result(id_raw, "failed to save vault.json", 
         for item in st.vault.profiles { if (item.id != pid) { kept.push(item.clone()) } }
         st.vault.profiles = kept
         let saved = persist_mcp(st)
-if (!saved) { return .Some(mcp_text_result(id_raw, "failed to save vault.json", true)) }
+        if (!saved) { return .Some(mcp_text_result(id_raw, "failed to save vault.json", true)) }
         return .Some(mcp_text_result(id_raw, "{\"deleted\":true}", false))
     }
     if (tool == "verify_profile") {
@@ -196,7 +218,7 @@ if (!saved) { return .Some(mcp_text_result(id_raw, "failed to save vault.json", 
         prof.fingerprint = core.reset_fingerprint(prof.fingerprint, st.next_seed)
         st.vault.profiles[idx] = prof.clone()
         let saved = persist_mcp(st)
-if (!saved) { return .Some(mcp_text_result(id_raw, "failed to save vault.json", true)) }
+        if (!saved) { return .Some(mcp_text_result(id_raw, "failed to save vault.json", true)) }
         return .Some(mcp_text_result(id_raw, std.json.encode(prof.fingerprint), false))
     }
     if (tool == "get_profile_totp") {
@@ -222,7 +244,7 @@ if (!saved) { return .Some(mcp_text_result(id_raw, "failed to save vault.json", 
         prof.cookies.push(core.CookieEntry { name: cname, value: cval, domain: cdom })
         st.vault.profiles[idx] = prof.clone()
         let saved = persist_mcp(st)
-if (!saved) { return .Some(mcp_text_result(id_raw, "failed to save vault.json", true)) }
+        if (!saved) { return .Some(mcp_text_result(id_raw, "failed to save vault.json", true)) }
         return .Some(mcp_text_result(id_raw, std.json.encode(prof.cookies), false))
     }
     if (tool == "align_profile_proxy") {
@@ -233,7 +255,7 @@ if (!saved) { return .Some(mcp_text_result(id_raw, "failed to save vault.json", 
                 prof = core.align_profile_to_proxy(prof, px, st.hash_key)
                 st.vault.profiles[idx] = prof.clone()
                 let saved = persist_mcp(st)
-if (!saved) { return .Some(mcp_text_result(id_raw, "failed to save vault.json", true)) }
+                if (!saved) { return .Some(mcp_text_result(id_raw, "failed to save vault.json", true)) }
                 return .Some(mcp_text_result(id_raw, std.json.encode(prof), false))
             }
             .None => return .Some(mcp_text_result(id_raw, "proxy '$px_id' not found", true))
@@ -265,7 +287,7 @@ if (!saved) { return .Some(mcp_text_result(id_raw, "failed to save vault.json", 
                 prof.last_launched_s = now_s
                 st.vault.profiles[idx] = prof
                 let saved = persist_mcp(st)
-if (!saved) { return .Some(mcp_text_result(id_raw, "failed to save vault.json", true)) }
+                if (!saved) { return .Some(mcp_text_result(id_raw, "failed to save vault.json", true)) }
                 return .Some(mcp_text_result(id_raw, std.json.encode(res), false))
             }
             .Err(msg) => return .Some(mcp_text_result(id_raw, msg, true))
@@ -280,7 +302,7 @@ if (!saved) { return .Some(mcp_text_result(id_raw, "failed to save vault.json", 
         prof.pid = 0u64
         st.vault.profiles[idx] = prof
         let saved = persist_mcp(st)
-if (!saved) { return .Some(mcp_text_result(id_raw, "failed to save vault.json", true)) }
+        if (!saved) { return .Some(mcp_text_result(id_raw, "failed to save vault.json", true)) }
         return .Some(mcp_text_result(id_raw, "{\"stopped\":$ok}", false))
     }
     .Some(mcp_text_result(id_raw, "unknown tool '$tool'", true))

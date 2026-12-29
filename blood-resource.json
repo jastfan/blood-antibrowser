@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "description": "Pure Blood 0.0.25 anti-detect browser control plane — isolated profiles, coherent fingerprints, proxies, RFC 6238 TOTP 2FA, REST API, offline UI, and 23-tool stdio MCP server.",
   "license": "MIT",
-  "repository": "https://github.com/fondpeacecrazy/bloodskin",
+  "repository": "https://github.com/fondpeacecrazy/blood-antibrowser",
   "toolchain": "blood 0.0.25",
   "dependencies": []
 }

@@ -50,12 +50,12 @@ priv fn find_proxy_opt(vault: core.Vault, proxy_id: str) -> Option<core.ProxyCon
     }
 }
 
-priv fn profile_totp_codes(p: core.Profile, now_s: i64) -> Vec<core.TotpCode> {
+priv fn profile_totp_codes(p: core.Profile, now_s: i64) -> Vec<core.TotpCode> needs { std.sys.Stdio } {
     let codes: Vec<core.TotpCode> = []
     for acct in p.totp {
         match core.compute_account_totp(acct, now_s) {
             .Ok(tc) => codes.push(tc)
-            .Err(_) => ()
+            .Err(err_m) => std.sys.Stdio.eprintln("bloodskin: skipped TOTP '${acct.label}' on '${p.id}': $err_m")
         }
     }
     codes

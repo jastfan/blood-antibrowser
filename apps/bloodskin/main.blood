@@ -254,33 +254,36 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Net, std.sys.Dns, std.sys.Clock,
         let vpath = store.join_path(vdir, "vault.json")
         let v_exists = std.sys.Fs.exists(vpath) catch { std.sys.IoError { .. } => false }
         if (v_exists) {
+            let load_ok = true
             let loaded = store.load_vault(vpath) catch {
-                std.sys.IoError { .. } => core.starter_vault(store.join_path(vdir, "profiles"))
-                std.Malformed { .. } => core.starter_vault(store.join_path(vdir, "profiles"))
-                std.json.Bad { .. } => core.starter_vault(store.join_path(vdir, "profiles"))
+                std.sys.IoError { .. } => { load_ok = false; std.sys.Stdio.eprintln("bloodskin totp: IO error reading $vpath"); core.starter_vault(store.join_path(vdir, "profiles")) }
+                std.Malformed { .. } => { load_ok = false; std.sys.Stdio.eprintln("bloodskin totp: invalid UTF-8 in $vpath"); core.starter_vault(store.join_path(vdir, "profiles")) }
+                std.json.Bad { .. } => { load_ok = false; std.sys.Stdio.eprintln("bloodskin totp: invalid JSON in $vpath"); core.starter_vault(store.join_path(vdir, "profiles")) }
             }
-            match core.find_profile_index(loaded, target) {
-                .Some(idx) => {
-                    let prof = loaded.profiles.get_cloned(idx) ?? return 1u8
-                    let codes: Vec<core.TotpCode> = []
-                    for acct in prof.totp {
-                        match core.compute_account_totp(acct, at_s) {
-                            .Ok(tc) => codes.push(tc)
-                            .Err(_) => ()
+            if (load_ok) {
+                match core.find_profile_index(loaded, target) {
+                    .Some(idx) => {
+                        let prof = loaded.profiles.get_cloned(idx) ?? return 1u8
+                        let codes: Vec<core.TotpCode> = []
+                        for acct in prof.totp {
+                            match core.compute_account_totp(acct, at_s) {
+                                .Ok(tc) => codes.push(tc)
+                                .Err(err_m) => std.sys.Stdio.eprintln("bloodskin totp: skipped '${acct.label}': $err_m")
+                            }
                         }
-                    }
-                    if (as_json) {
-                        let _ = out_line(std.json.encode(codes))
-                    } else if (codes.is_empty()) {
-                        let _ = out_line("No TOTP accounts stored on profile '$target'")
-                    } else {
-                        for tc in codes {
-                            let _ = out_line("${tc.code}  (${tc.remaining_s}s left)  ${tc.issuer} ${tc.label}")
+                        if (as_json) {
+                            let _ = out_line(std.json.encode(codes))
+                        } else if (codes.is_empty()) {
+                            let _ = out_line("No TOTP accounts stored on profile '$target'")
+                        } else {
+                            for tc in codes {
+                                let _ = out_line("${tc.code}  (${tc.remaining_s}s left)  ${tc.issuer} ${tc.label}")
+                            }
                         }
+                        return 0u8
                     }
-                    return 0u8
+                    .None => ()
                 }
-                .None => ()
             }
         }
         match core.compute_totp_code(target, at_s, digits, 30u64) {
