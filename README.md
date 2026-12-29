@@ -8,7 +8,7 @@
 
 <p align="center">
   <img src="https://img.shields.io/badge/Blood-0.0.25-dc1f3a?style=flat-square" alt="Blood 0.0.25" />
-  <img src="https://img.shields.io/badge/Binary-1.146%20MB-16a34a?style=flat-square" alt="Binary size 1.142 MB" />
+  <img src="https://img.shields.io/badge/Binary-1.146%20MB-16a34a?style=flat-square" alt="Binary size 1.146 MB" />
   <img src="https://img.shields.io/badge/Third--Party%20Deps-0-0f172a?style=flat-square" alt="Zero third-party deps" />
   <img src="https://img.shields.io/badge/MCP%20Tools-23-2563eb?style=flat-square" alt="23 MCP tools" />
   <img src="https://img.shields.io/badge/License-MIT-475569?style=flat-square" alt="MIT License" />

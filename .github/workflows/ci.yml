@@ -18,50 +18,48 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install Blood 0.0.25 (Linux)
+      - name: Install Clang (Linux)
         if: runner.os == 'Linux'
-        shell: bash
+        run: sudo apt-get update && sudo apt-get install -y clang-18 lld-18
+
+      - name: Install Blood 0.0.25 (Unix)
+        if: runner.os != 'Windows'
         run: |
-          sudo apt-get update && sudo apt-get install -y clang lld curl
-          curl -fsSL https://github.com/anomalyco/blood/releases/download/v0.0.25/blood-v0.0.25-x86_64-unknown-linux-gnu.tar.gz -o /tmp/blood.tar.gz
-          mkdir -p "$HOME/.local/bin"
-          tar -xzf /tmp/blood.tar.gz -C /tmp
-          find /tmp -maxdepth 3 -name blood -type f -exec cp {} "$HOME/.local/bin/blood" \;
-          chmod +x "$HOME/.local/bin/blood"
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          curl -fsSL https://raw.githubusercontent.com/anomalyco/blood/v0.0.25/tools/install/install.sh -o /tmp/install-blood.sh
+          sh /tmp/install-blood.sh --version 0.0.25
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
 
       - name: Install Blood 0.0.25 (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          $url = "https://github.com/anomalyco/blood/releases/download/v0.0.25/blood-v0.0.25-x86_64-pc-windows-msvc.zip"
-          Invoke-WebRequest -Uri $url -OutFile "$env:TEMP\blood.zip"
-          Expand-Archive -Path "$env:TEMP\blood.zip" -DestinationPath "$env:LOCALAPPDATA\Programs\Blood" -Force
-          $bin = (Get-ChildItem "$env:LOCALAPPDATA\Programs\Blood" -Recurse -Filter "blood.exe" | Select-Object -First 1).DirectoryName
-          "$bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          Invoke-WebRequest -Uri 'https://raw.githubusercontent.com/anomalyco/blood/v0.0.25/tools/install/install.ps1' -OutFile "$env:TEMP\install-blood.ps1"
+          pwsh -File "$env:TEMP\install-blood.ps1" -Version 0.0.25
+          echo "$env:LOCALAPPDATA\Programs\Blood\bin" >> $env:GITHUB_PATH
 
       - name: Verify toolchain
         run: blood --version
 
-      - name: Check
-        run: blood check
+      - name: Check, lint & test workspace
+        run: |
+          blood check
+          blood lint
+          blood test
 
-      - name: Lint
-        run: blood lint
-
-      - name: Test
-        run: blood test
-
-      - name: Build (Linux)
+      - name: Build & size check (Linux)
         if: runner.os == 'Linux'
-        run: blood build bloodskin.main -o bloodskin
+        run: |
+          blood build bloodskin.main -o bloodskin
+          bytes=$(wc -c < bloodskin)
+          echo "bloodskin binary: ${bytes} bytes"
+          test "$bytes" -le 2097152
 
       - name: Build & size check (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
           blood build bloodskin.main -o bloodskin.exe
-          ./scripts/check_size.ps1 -Binary bloodskin.exe -MaxMB 2.0
+          pwsh -File scripts/check_size.ps1 -Binary bloodskin.exe -MaxMB 2.0
 
   macos-manual:
     name: Build & Test (macOS manual)
@@ -71,12 +69,12 @@ jobs:
       - uses: actions/checkout@v4
       - name: Install Blood 0.0.25 (macOS)
         run: |
-          curl -fsSL https://github.com/anomalyco/blood/releases/download/v0.0.25/blood-v0.0.25-aarch64-apple-darwin.tar.gz -o /tmp/blood.tar.gz
-          mkdir -p "$HOME/.local/bin"
-          tar -xzf /tmp/blood.tar.gz -C /tmp
-          find /tmp -maxdepth 3 -name blood -type f -exec cp {} "$HOME/.local/bin/blood" \;
-          chmod +x "$HOME/.local/bin/blood"
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-      - run: blood check
-      - run: blood lint
-      - run: blood test
+          curl -fsSL https://raw.githubusercontent.com/anomalyco/blood/v0.0.25/tools/install/install.sh -o /tmp/install-blood.sh
+          sh /tmp/install-blood.sh --version 0.0.25
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+      - name: Check, lint, test & build (macOS)
+        run: |
+          blood check
+          blood lint
+          blood test
+          blood build bloodskin.main -o bloodskin
