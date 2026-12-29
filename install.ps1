@@ -6,7 +6,7 @@ param(
 
 $ErrorActionPreference = "Stop"
 New-Item -ItemType Directory -Force -Path $InstallDir | Out-Null
-$Url = "https://github.com/fondpeacecrazy/blood-antibrowser/releases/download/$Version/blood-antibrowser-windows-x86_64.exe"
+$Url = "https://github.com/jastfan/antibrowser/releases/download/$Version/blood-antibrowser-windows-x86_64.exe"
 $Out = Join-Path $InstallDir "blood-antibrowser.exe"
 
 Write-Host "Downloading Blood-AntiBrowser $Version -> $Out"

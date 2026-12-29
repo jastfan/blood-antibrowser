@@ -51,8 +51,8 @@ Served directly from the single `blood-antibrowser.exe` binary — zero Node.js,
 ### Option 1 — Build from source (Blood `0.0.25` + Clang 16+)
 
 ```sh
-git clone https://github.com/fondpeacecrazy/blood-antibrowser.git
-cd blood-antibrowser
+git clone https://github.com/jastfan/antibrowser.git
+cd antibrowser
 blood check
 blood lint
 blood test
@@ -63,12 +63,12 @@ blood build antibrowser.main -o blood-antibrowser.exe
 
 **Windows (PowerShell):**
 ```powershell
-irm https://raw.githubusercontent.com/fondpeacecrazy/blood-antibrowser/main/install.ps1 | iex
+irm https://raw.githubusercontent.com/jastfan/antibrowser/main/install.ps1 | iex
 ```
 
 **Linux / macOS:**
 ```sh
-curl -fsSL https://raw.githubusercontent.com/fondpeacecrazy/blood-antibrowser/main/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/jastfan/antibrowser/main/install.sh | sh
 ```
 
 ### Run the Demo

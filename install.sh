@@ -13,7 +13,7 @@ case "$OS" in
 esac
 
 mkdir -p "$INSTALL_DIR"
-URL="https://github.com/fondpeacecrazy/blood-antibrowser/releases/download/${VERSION}/${ASSET}"
+URL="https://github.com/jastfan/antibrowser/releases/download/${VERSION}/${ASSET}"
 echo "Downloading ${URL} -> ${INSTALL_DIR}/blood-antibrowser"
 curl -fsSL "$URL" -o "${INSTALL_DIR}/blood-antibrowser"
 chmod +x "${INSTALL_DIR}/blood-antibrowser"
